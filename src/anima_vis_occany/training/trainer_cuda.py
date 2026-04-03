@@ -188,12 +188,20 @@ def compute_training_loss(
     )
 
     if target_features is not None:
+        # Downsample confidence to match sam_features spatial dims
+        sam_h, sam_w = reconstruction_output.sam_features.shape[1:3]
+        conf_ds = torch.nn.functional.interpolate(
+            reconstruction_output.confidence.unsqueeze(1),
+            size=(sam_h, sam_w),
+            mode="bilinear",
+            align_corners=False,
+        ).squeeze(1)
         losses["segmentation_forcing"] = segmentation_forcing_loss(
             reconstruction_output.sam_features.reshape(
                 -1, reconstruction_output.sam_features.shape[-1]
             ),
             target_features.reshape(-1, target_features.shape[-1]),
-            confidence=reconstruction_output.confidence.reshape(-1),
+            confidence=conf_ds.reshape(-1),
         )
 
     if rendering_output.student_features and rendering_output.teacher_features:
