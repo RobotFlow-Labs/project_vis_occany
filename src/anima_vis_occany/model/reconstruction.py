@@ -14,7 +14,9 @@ from anima_vis_occany.types import ReconstructionOutput
 class ReconstructionStage(nn.Module):
     """Mac-safe scaffold that preserves the paper's reconstruction interfaces."""
 
-    def __init__(self, hidden_dim: int = 64, sam_feature_dim: int = 64, token_stride: int = 4) -> None:
+    def __init__(
+        self, hidden_dim: int = 64, sam_feature_dim: int = 64, token_stride: int = 4
+    ) -> None:
         super().__init__()
         self.hidden_dim = hidden_dim
         self.sam_feature_dim = sam_feature_dim

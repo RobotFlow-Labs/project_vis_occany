@@ -39,7 +39,9 @@ def voxelize_trilinear(points: torch.Tensor, grid: VoxelGridSpec) -> torch.Tenso
     for corner in itertools.product((0, 1), repeat=3):
         offset = torch.tensor(corner, dtype=torch.long, device=points.device)
         idx = base_index + offset
-        in_bounds = ((idx >= 0) & (idx < torch.tensor(grid.shape, device=points.device))).all(dim=-1)
+        in_bounds = ((idx >= 0) & (idx < torch.tensor(grid.shape, device=points.device))).all(
+            dim=-1
+        )
         if not bool(in_bounds.any()):
             continue
         idx = idx[in_bounds]

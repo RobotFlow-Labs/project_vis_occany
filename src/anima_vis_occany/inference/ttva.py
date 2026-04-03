@@ -29,9 +29,13 @@ def sample_ttva_views(
         steps = cfg.inference.monocular_n_fwd
         shift = cfg.inference.monocular_forward_shift_m
         offsets = torch.linspace(0.0, shift, steps, device=device)
-        translations = torch.stack([offsets, torch.zeros_like(offsets), torch.zeros_like(offsets)], dim=-1)
+        translations = torch.stack(
+            [offsets, torch.zeros_like(offsets), torch.zeros_like(offsets)], dim=-1
+        )
     elif mode == "surround":
-        angles = torch.tensor(cfg.inference.horizontal_angles_deg, dtype=torch.float32, device=device)
+        angles = torch.tensor(
+            cfg.inference.horizontal_angles_deg, dtype=torch.float32, device=device
+        )
         radians = torch.deg2rad(angles)
         translations = torch.stack(
             [

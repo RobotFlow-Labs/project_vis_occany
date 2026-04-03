@@ -13,7 +13,9 @@ def _broadcast_confidence(confidence: torch.Tensor, reference: torch.Tensor) -> 
     return conf
 
 
-def _masked_reduce(loss_map: torch.Tensor, confidence: torch.Tensor | None, min_confidence: float) -> torch.Tensor:
+def _masked_reduce(
+    loss_map: torch.Tensor, confidence: torch.Tensor | None, min_confidence: float
+) -> torch.Tensor:
     if confidence is None:
         return loss_map.mean()
     weights = _broadcast_confidence(confidence, loss_map)
@@ -62,10 +64,12 @@ def encoder_distillation_loss(
     min_confidence: float = 0.0,
 ) -> torch.Tensor:
     if len(student_features) != len(teacher_features):
-        raise ValueError("student_features and teacher_features must have the same number of levels")
+        raise ValueError(
+            "student_features and teacher_features must have the same number of levels"
+        )
 
     total = None
-    for student, teacher in zip(student_features, teacher_features):
+    for student, teacher in zip(student_features, teacher_features, strict=False):
         student_tensor = student.float()
         teacher_tensor = teacher.float()
         if teacher_tensor.shape[-2:] != student_tensor.shape[-2:]:

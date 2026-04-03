@@ -20,7 +20,9 @@ def _square_like_dims(token_count: int) -> tuple[int, int]:
 
 
 class NovelViewRenderingStage(nn.Module):
-    def __init__(self, hidden_dim: int = 64, sam_feature_dim: int = 64, output_scale: int = 4) -> None:
+    def __init__(
+        self, hidden_dim: int = 64, sam_feature_dim: int = 64, output_scale: int = 4
+    ) -> None:
         super().__init__()
         self.hidden_dim = hidden_dim
         self.sam_feature_dim = sam_feature_dim
@@ -38,7 +40,9 @@ class NovelViewRenderingStage(nn.Module):
         self.pointmap_head = PointmapHead(hidden_dim)
         self.confidence_head = ConfidenceHead(hidden_dim)
 
-    def _tokens_to_grid(self, render_tokens: torch.Tensor, spatial_size: tuple[int, int]) -> torch.Tensor:
+    def _tokens_to_grid(
+        self, render_tokens: torch.Tensor, spatial_size: tuple[int, int]
+    ) -> torch.Tensor:
         if render_tokens.ndim == 4:
             return self.token_projection(render_tokens).permute(0, 3, 1, 2)
         if render_tokens.ndim != 3:
@@ -51,7 +55,9 @@ class NovelViewRenderingStage(nn.Module):
             repeats = math.ceil(target_tokens / token_count)
             projected = projected.repeat(1, repeats, 1)
         projected = projected[:, :target_tokens, :]
-        return projected.reshape(batch, spatial_size[0], spatial_size[1], self.hidden_dim).permute(0, 3, 1, 2)
+        return projected.reshape(batch, spatial_size[0], spatial_size[1], self.hidden_dim).permute(
+            0, 3, 1, 2
+        )
 
     def forward(self, memory: torch.Tensor, render_tokens: torch.Tensor) -> RenderingOutput:
         if memory.ndim != 3:

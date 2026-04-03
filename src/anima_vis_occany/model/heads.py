@@ -34,7 +34,9 @@ class ConfidenceHead(nn.Module):
 
     def forward(self, features: torch.Tensor, output_size: tuple[int, int]) -> torch.Tensor:
         confidence = self.layers(features)
-        confidence = F.interpolate(confidence, size=output_size, mode="bilinear", align_corners=False)
+        confidence = F.interpolate(
+            confidence, size=output_size, mode="bilinear", align_corners=False
+        )
         return confidence.squeeze(1).sigmoid()
 
 

@@ -19,7 +19,7 @@ def update_memory(previous: torch.Tensor | None, decoder_tokens: torch.Tensor) -
     """Append one or more decoder token grids along the channel axis."""
 
     token_grid = _ensure_token_grid(decoder_tokens)
-    current = torch.cat([frame_tokens for frame_tokens in token_grid], dim=-1)
+    current = torch.cat(list(token_grid), dim=-1)
     if previous is None:
         return current
     if previous.shape[:2] != current.shape[:2]:
