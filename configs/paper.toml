@@ -1,0 +1,77 @@
+[project]
+name = "anima-vis-occany"
+codename = "VIS-OCCANY"
+
+[training]
+batch_size = "auto"
+learning_rate = 7e-5
+min_learning_rate = 1e-6
+epochs = 100
+optimizer = "adamw"
+weight_decay = 0.01
+scheduler = "cosine"
+warmup_epochs = 3
+precision = "bf16"
+gradient_accumulation = 1
+max_grad_norm = 1.0
+seed = 42
+effective_batch_size = 64
+
+[training.reconstruction]
+epochs = 100
+description = "Stage 1: reconstruction backbone"
+
+[training.rendering]
+epochs = 100
+description = "Stage 2: novel view rendering"
+
+[checkpoint]
+output_dir = "/mnt/artifacts-datai/checkpoints/project_vis_occany"
+save_every_n_steps = 500
+keep_top_k = 2
+metric = "val_loss"
+mode = "min"
+
+[early_stopping]
+enabled = true
+patience = 10
+min_delta = 0.0001
+
+[data]
+shared_volume = "/mnt/forge-data/datasets"
+kitti_root = "/mnt/forge-data/datasets/kitti"
+nuscenes_root = "/mnt/forge-data/datasets/nuscenes"
+kitti_voxel_cache = "/mnt/forge-data/shared_infra/datasets/kitti_voxel_cache"
+kitti_dinov2_features = "/mnt/forge-data/shared_infra/datasets/kitti_dinov2_features"
+kitti_pointcloud_cache = "/mnt/forge-data/shared_infra/datasets/kitti_pointcloud_cache"
+num_workers = 4
+pin_memory = true
+sequence_length_min = 6
+sequence_length_max = 10
+frame_hz = 2
+train_samples = 50000
+samples_per_dataset = 10000
+
+[logging]
+log_dir = "/mnt/artifacts-datai/logs/project_vis_occany"
+tensorboard_dir = "/mnt/artifacts-datai/tensorboard/project_vis_occany"
+
+[checkpoints]
+default_checkpoint_id = "occany_must3r"
+default_root = "/mnt/forge-data/models/occany"
+hf_repo_id = "anhquancao/OccAny"
+primary_weights = "occany.pth"
+grounding_dino = "/mnt/forge-data/models/occany/groundingdino_swinb_cogcoor.pth"
+sam2 = "/mnt/forge-data/models/occany/sam2.1_hiera_large.pt"
+
+[inference]
+sequence_n_fwd = 10
+sequence_forward_shift_m = 3.0
+monocular_n_fwd = 50
+monocular_forward_shift_m = 1.0
+lateral_shift_m = 2.0
+horizontal_angles_deg = [0, 60, -60]
+
+[compute]
+backend = "cuda"
+precision = "bf16"

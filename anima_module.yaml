@@ -1,15 +1,88 @@
 name: vis_occany
 codename: VIS-OCCANY
+version: "0.1.0"
 domain: vision
+description: "OccAny: Generalized Unconstrained Urban 3D Occupancy Prediction (CVPR 2026)"
+
 entrypoints:
   train: scripts/train.py
   serve: src/anima_vis_occany/serve.py
+  infer: src/anima_vis_occany/cli/infer.py
+  evaluate: scripts/eval_semantic_kitti.py
+
 runtime:
   python: "3.11"
   package_manager: uv
   backends:
-    - mlx
     - cuda
+    - mlx
+    - cpu
+
 paper:
   arxiv: "2603.23502"
   title: "OccAny: Generalized Unconstrained Urban 3D Occupancy"
+  authors: ["Anh-Quan Cao", "Tuan-Hung Vu"]
+  venue: "CVPR 2026"
+  repo: "https://github.com/valeoai/OccAny"
+
+capabilities:
+  - 3d_occupancy_prediction
+  - zero_shot_generalization
+  - semantic_occupancy
+  - novel_view_rendering
+
+api:
+  port: 8080
+  endpoints:
+    - path: /health
+      method: GET
+    - path: /ready
+      method: GET
+    - path: /info
+      method: GET
+    - path: /infer
+      method: POST
+
+docker:
+  serve: Dockerfile.serve
+  compose: docker-compose.serve.yml
+  base_image: "ghcr.io/robotflow-labs/anima-serve:jazzy"
+
+ros2:
+  node: ros2/anima_vis_occany_node.py
+  launch: ros2/launch/vis_occany.launch.py
+  topics:
+    subscribe:
+      - name: /camera/images
+        type: sensor_msgs/Image
+    publish:
+      - name: /vis_occany/occupancy
+        type: std_msgs/Float32MultiArray
+      - name: /vis_occany/semantic
+        type: std_msgs/Float32MultiArray
+
+datasets:
+  kitti:
+    path: /mnt/forge-data/datasets/kitti
+    role: evaluation
+  nuscenes:
+    path: /mnt/forge-data/datasets/nuscenes
+    role: evaluation
+
+checkpoints:
+  primary:
+    id: occany_must3r
+    hf_repo: anhquancao/OccAny
+    path: /mnt/forge-data/models/occany/occany.pth
+  auxiliary:
+    grounding_dino: /mnt/forge-data/models/occany/groundingdino_swinb_cogcoor.pth
+    sam2: /mnt/forge-data/models/occany/sam2.1_hiera_large.pt
+
+exports:
+  formats:
+    - safetensors
+    - onnx
+    - tensorrt_fp16
+    - tensorrt_fp32
+  output_dir: /mnt/artifacts-datai/exports/project_vis_occany
+  hf_repo: ilessio-aiflowlab/project_vis_occany

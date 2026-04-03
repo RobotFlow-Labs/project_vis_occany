@@ -120,10 +120,10 @@ VIS-OCCANY reproduces the core OccAny recipe for generalized urban 3D occupancy 
 | [PRD-01](prds/PRD-01-foundation.md) | Foundation, package normalization, settings, dataset schemas | None | ✅ |
 | [PRD-02](prds/PRD-02-core-model.md) | Reconstruction, scene memory, segmentation forcing, rendering core | PRD-01 | ✅ |
 | [PRD-03](prds/PRD-03-inference.md) | Checkpoints, TTVA, voxelization, semantic prompting | PRD-02 | ✅ |
-| [PRD-04](prds/PRD-04-evaluation.md) | Benchmark adapters, metrics, parity reports | PRD-03 | ⬜ |
-| [PRD-05](prds/PRD-05-api-docker.md) | FastAPI serving, Docker, health checks | PRD-03 | ⬜ |
-| [PRD-06](prds/PRD-06-ros2-integration.md) | ROS2 bridge and launch flows | PRD-03 | ⬜ |
-| [PRD-07](prds/PRD-07-production.md) | Export, hardening, packaging, ops validation | PRD-04, PRD-05, PRD-06 | ⬜ |
+| [PRD-04](prds/PRD-04-evaluation.md) | Benchmark adapters, metrics, parity reports | PRD-03 | ✅ |
+| [PRD-05](prds/PRD-05-api-docker.md) | FastAPI serving, Docker, health checks | PRD-03 | ✅ |
+| [PRD-06](prds/PRD-06-ros2-integration.md) | ROS2 bridge and launch flows | PRD-03 | ✅ |
+| [PRD-07](prds/PRD-07-production.md) | Export, hardening, packaging, ops validation | PRD-04, PRD-05, PRD-06 | ✅ |
 
 ## 13. Immediate Next Move
-Execute `tasks/PRD-0401.md`, `tasks/PRD-0402.md`, and `tasks/PRD-0403.md` to add benchmark adapters, evaluation metrics, and parity reporting over the inference pipeline.
+All 7 PRDs complete. CUDA optimization pipeline built. Next: profile on GPU, load real weights, run reference inference, export to TRT.

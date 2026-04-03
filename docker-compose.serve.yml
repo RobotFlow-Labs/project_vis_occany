@@ -1,11 +1,61 @@
-version: "3.8"
-
 services:
   vis-occany-serve:
     build:
       context: .
       dockerfile: Dockerfile.serve
+    profiles: ["serve"]
+    network_mode: host
+    environment:
+      ANIMA_BACKEND: "${ANIMA_BACKEND:-auto}"
+      ANIMA_MODULE_NAME: vis_occany
+      ANIMA_SERVE_PORT: "${ANIMA_SERVE_PORT:-8080}"
+      HF_TOKEN: "${HF_TOKEN:-}"
+    volumes:
+      - /mnt/forge-data/models/occany:/data/weights:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  vis-occany-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.serve
+    profiles: ["api"]
+    ports:
+      - "${ANIMA_SERVE_PORT:-8080}:8080"
     environment:
       ANIMA_BACKEND: "${ANIMA_BACKEND:-cpu}"
-    ports:
-      - "8000:8000"
+      ANIMA_MODULE_NAME: vis_occany
+
+  vis-occany-ros2:
+    build:
+      context: .
+      dockerfile: Dockerfile.serve
+    profiles: ["ros2"]
+    network_mode: host
+    environment:
+      ANIMA_BACKEND: "${ANIMA_BACKEND:-auto}"
+      RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
+    volumes:
+      - /mnt/forge-data/models/occany:/data/weights:ro
+    command: ["uv", "run", "python", "-m", "ros2.anima_vis_occany_node"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  vis-occany-test:
+    build:
+      context: .
+      dockerfile: Dockerfile.serve
+    profiles: ["test"]
+    environment:
+      ANIMA_BACKEND: cpu
+    command: ["uv", "run", "pytest", "tests/", "-v", "--tb=short"]

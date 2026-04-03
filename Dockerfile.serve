@@ -1,10 +1,26 @@
-FROM python:3.11-slim
-
+# Layer 1: base
+FROM ghcr.io/robotflow-labs/anima-serve:jazzy AS base
 WORKDIR /app
 
+# Layer 2: deps
 COPY pyproject.toml .
-RUN pip install --no-cache-dir uv
-COPY . .
-RUN uv sync --extra serve
+RUN pip install --no-cache-dir uv && uv sync --extra serve --no-dev
 
-CMD ["uv", "run", "uvicorn", "anima_vis_occany.serve:app", "--host", "0.0.0.0", "--port", "8000"]
+# Layer 3: module
+COPY src/ src/
+COPY configs/ configs/
+COPY anima_module.yaml .
+
+ENV ANIMA_MODULE_NAME=vis_occany
+ENV ANIMA_MODULE_VERSION=0.1.0
+ENV ANIMA_HF_REPO=ilessio-aiflowlab/project_vis_occany
+ENV ANIMA_DEVICE=auto
+ENV ANIMA_WEIGHT_FORMAT=auto
+ENV ANIMA_SERVE_PORT=8080
+ENV ANIMA_WEIGHT_DIR=/data/weights
+
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
+  CMD curl -f http://localhost:${ANIMA_SERVE_PORT}/health || exit 1
+
+CMD ["uv", "run", "uvicorn", "anima_vis_occany.api.app:app", "--host", "0.0.0.0", "--port", "8080"]

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 from typing import Any
-import tomllib
 
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = ROOT / "configs" / "default.toml"
@@ -79,7 +78,7 @@ class VisOccAnySettings(BaseSettings):
     inference: InferenceConfig = Field(default_factory=InferenceConfig)
 
     @classmethod
-    def from_toml(cls, path: Path = DEFAULT_CONFIG_PATH) -> "VisOccAnySettings":
+    def from_toml(cls, path: Path = DEFAULT_CONFIG_PATH) -> VisOccAnySettings:
         payload: dict[str, Any] = {}
         if path.exists():
             payload = tomllib.loads(path.read_text())

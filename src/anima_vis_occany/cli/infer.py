@@ -13,7 +13,9 @@ from anima_vis_occany.inference.pipeline import OccAnyInferencePipeline
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="VIS-OCCANY inference scaffold")
-    parser.add_argument("--input-npy", default=None, help="Optional path to frames stored as [N,H,W,3].")
+    parser.add_argument(
+        "--input-npy", default=None, help="Optional path to frames stored as [N,H,W,3]."
+    )
     parser.add_argument("--mode", choices=("sequence", "monocular", "surround"), default="sequence")
     parser.add_argument("--checkpoint-id", default="occany_must3r")
     parser.add_argument("--height", type=int, default=64)

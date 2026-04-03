@@ -1,0 +1,47 @@
+[project]
+name = "anima-vis-occany"
+codename = "VIS-OCCANY"
+
+[training]
+batch_size = 2
+learning_rate = 7e-5
+min_learning_rate = 1e-6
+epochs = 2
+optimizer = "adamw"
+weight_decay = 0.01
+scheduler = "cosine"
+warmup_epochs = 1
+precision = "fp32"
+gradient_accumulation = 1
+max_grad_norm = 1.0
+seed = 42
+
+[checkpoint]
+output_dir = "/mnt/artifacts-datai/checkpoints/project_vis_occany_debug"
+save_every_n_steps = 5
+keep_top_k = 1
+metric = "val_loss"
+mode = "min"
+
+[early_stopping]
+enabled = false
+
+[data]
+kitti_root = "/mnt/forge-data/datasets/kitti"
+nuscenes_root = "/mnt/forge-data/datasets/nuscenes"
+num_workers = 0
+pin_memory = false
+sequence_length_min = 6
+sequence_length_max = 6
+frame_hz = 2
+
+[logging]
+log_dir = "/mnt/artifacts-datai/logs/project_vis_occany_debug"
+
+[checkpoints]
+default_checkpoint_id = "occany_must3r"
+default_root = "/mnt/forge-data/models/occany"
+
+[compute]
+backend = "auto"
+precision = "fp32"
