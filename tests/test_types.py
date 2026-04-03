@@ -10,7 +10,7 @@ from anima_vis_occany.types import FrameBundle
 
 def test_occ3d_grid_shape() -> None:
     assert OCC3D_NUSCENES_GRID.shape == (200, 200, 16)
-    assert OCC3D_NUSCENES_BENCHMARK.sequence_length == 5
+    assert OCC3D_NUSCENES_BENCHMARK.sequence_length == 6
 
 
 def test_frame_bundle_validation_sequence() -> None:

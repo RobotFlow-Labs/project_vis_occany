@@ -31,7 +31,7 @@ class OccAnyInferencePipeline:
     rendering: NovelViewRenderingStage
 
     @classmethod
-    def from_settings(cls, settings: VisOccAnySettings | None = None) -> "OccAnyInferencePipeline":
+    def from_settings(cls, settings: VisOccAnySettings | None = None) -> OccAnyInferencePipeline:
         resolved = settings or load_settings()
         reconstruction = ReconstructionStage()
         rendering = NovelViewRenderingStage(
@@ -72,7 +72,9 @@ class OccAnyInferencePipeline:
             ttva_poses=ttva_poses,
             occupancy=occupancy,
             semantic_masks=semantic_masks,
-            checkpoint_path=str(checkpoint_path) if checkpoint_path is not None else checkpoint_spec.local_path,
+            checkpoint_path=str(checkpoint_path)
+            if checkpoint_path is not None
+            else checkpoint_spec.local_path,
         )
         output.validate()
         return output

@@ -1,0 +1,19 @@
+"""Dataset layout and benchmark constants."""
+
+from anima_vis_occany.data.layout import (
+    OCC3D_NUSCENES_BENCHMARK,
+    OCC3D_NUSCENES_CLASSES,
+    OCC3D_NUSCENES_GRID,
+    SEMANTIC_KITTI_BENCHMARK,
+    SEMANTIC_KITTI_CLASSES,
+    SEMANTIC_KITTI_GRID,
+)
+
+__all__ = [
+    "OCC3D_NUSCENES_BENCHMARK",
+    "OCC3D_NUSCENES_CLASSES",
+    "OCC3D_NUSCENES_GRID",
+    "SEMANTIC_KITTI_BENCHMARK",
+    "SEMANTIC_KITTI_CLASSES",
+    "SEMANTIC_KITTI_GRID",
+]
