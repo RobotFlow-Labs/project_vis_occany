@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   vis-occany:
     build:
@@ -7,5 +5,14 @@ services:
       dockerfile: docker/Dockerfile
     environment:
       ANIMA_BACKEND: "${ANIMA_BACKEND:-cpu}"
+      ANIMA_MODULE_NAME: vis_occany
+      ANIMA_SERVE_PORT: "8080"
     ports:
-      - "8000:8000"
+      - "${ANIMA_SERVE_PORT:-8080}:8080"
+    volumes:
+      - /mnt/forge-data/models/occany:/data/weights:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
