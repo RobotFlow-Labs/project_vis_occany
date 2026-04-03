@@ -1,0 +1,1065 @@
+                                                          OccAny: Generalized Unconstrained Urban 3D Occupancy
+
+                                                                                     Anh-Quan Cao          Tuan-Hung Vu
+                                                                                            Valeo.ai, Paris, France
+                                                                                     https://valeoai.github.io/OccAny
+
+
+
+
+arXiv:2603.23502v1 [cs.CV] 24 Mar 2026
+                                                                                                           Sequence/Monocular              3D Occupancy               Segmentation
+                                                                  Abstract
+                                                                                                                                                            Prompt
+
+                                         Relying on in-domain annotations and precise sensor-rig pri-           Surround
+                                         ors, existing 3D occupancy prediction methods are limited                               OccAny                              Instances
+
+
+                                         in both scalability and out-of-domain generalization. While                                                        Prompt
+
+                                         recent visual geometry foundation models exhibit strong gen-                                                                            Instances
+                                                                                                                                           lower       higher
+                                         eralization capabilities, they were mainly designed for gen-
+                                         eral purposes and lack one or more key ingredients required       Figure 1. OccAny is a generalized 3D occupancy model that is
+                                         for urban occupancy prediction, namely metric prediction,         trained once and can operate on out-of-domain sequential, monoc-
+                                         geometry completion in cluttered scenes and adaptation to         ular, or surround-view urban images. It produces SAM2-like fea-
+                                         urban scenarios. We address this gap and present OccAny,          tures, enabling promptable segmentation.
+                                         the first unconstrained urban 3D occupancy model capa-
+                                         ble of operating on out-of-domain uncalibrated scenes to
+                                                                                                           and dataset [4, 10, 13, 18], current state-of-the-art 3D models
+                                         predict and complete metric occupancy coupled with seg-
+                                                                                                           still lack the generalization of human perception, typically
+                                         mentation features. OccAny is versatile and can predict
+                                                                                                           requiring constrained setup with precise sensor calibration.
+                                         occupancy from sequential, monocular, or surround-view
+                                                                                                           While humans can effortlessly infer complex 3D structures
+                                         images. Our contributions are three-fold: (i) we propose
+                                                                                                           in any novel scenes, replicating this capability remains a
+                                         the first generalized 3D occupancy framework with (ii) Seg-
+                                                                                                           demanding problem.
+                                         mentation Forcing that improves occupancy quality while
+                                         enabling mask-level prediction, and (iii) a Novel View Ren-           State-of-the-art supervised approaches for 3D occupancy
+                                         dering pipeline that infers novel-view geometry to enable         prediction [23, 32, 34, 67, 69, 76, 82] achieve remarkable
+                                         test-time view augmentation for geometry completion. Exten-       results when the training and test data are drawn from the
+                                         sive experiments demonstrate that OccAny outperforms all          same distribution, i.e. both are collected using the same or a
+                                         visual geometry baselines on 3D occupancy prediction task,        similar sensor rig under comparable conditions. A core com-
+                                         while remaining competitive with in-domain self-supervised        ponent of these methods is the lifting of 2D features into 3D
+                                         methods across three input settings on two established urban      space, performed either via learnable mechanisms [23, 34]
+                                         occupancy prediction datasets. Our code is available at           or via explicit camera modeling [5, 79]. However, this lifting
+                                         https://github.com/valeoai/OccAny .                               operation inherently embeds sensor- and domain-specific bi-
+                                                                                                           ases into the models, which limits their ability to generalize
+                                                                                                           to new sensor suites or environments. Recent self-supervised
+                                         1. Introduction                                                   works [6, 15, 24, 28, 70] remove the need for 3D supervi-
+                                                                                                           sion by formulating occupancy prediction as a differentiable
+                                         The innate ability to see and make sense of the world in three    volume-rendering problem, thereby leveraging advances in
+                                         dimensions underpins how humans understand and navigate           neural rendering [30, 44]. Despite this, self-supervised mod-
+                                         the space. Advancing 3D scene understanding is crucial            els still struggle to generalize, as they remain specialized to
+                                         for spatial intelligent systems such as autonomous driving,       a particular training domain with strong biases in camera
+                                         robotics, and augmented reality. A key task in this area is       poses and intrinsic parameters. As we look toward a near
+                                         3D occupancy prediction whose goal is to infer a voxelized        future with millions of autonomous fleets equipped with
+                                         map of the environment and, when required, provide the            different sensor configurations, advancing 3D occupancy
+                                         corresponding semantics. Despite advances in architecture         prediction requires generalizable and efficient solutions ca-
+                                         design [12, 46, 58, 72], training algorithm [5, 27, 30, 44, 76]   pable of leveraging heterogeneous training data to overcome
+current generalization barriers.                                  Research has rapidly expanded this paradigm beyond static,
+    The advent of visual geometry foundation models [3, 63,       binocular inputs in several directions. One branch addresses
+65, 66], built around the concept of direct pointmap predic-      dynamics by handling moving scenes [54, 84], dynamic
+tion, has demonstrated the strong generalization potential of     video pose estimation [71], and camera rigs [33]. A major
+large-scale transformer networks for 3D scene understanding.      thrust has been multi-frame processing through feed-forward,
+However, their general-purpose design remains insufficient        sequential, and memory-based architectures [3, 62, 63, 65,
+for urban occupancy prediction, which simultaneously re-          77]. Other works have explored downstream tasks such as
+quires metric-scale accuracy, cluttered geometry completion,      indoor instance prediction [89] and image matching [31], or
+and adaptation to the complex nature of urban environments.       have leveraged known camera parameters [26]. While some
+    We introduce a novel pipeline for urban 3D occupancy          methods explore novel view synthesis [29, 65], they often
+prediction that emphasizes scalability and generalization.        prioritize image synthesis over geometric fidelity [29] or ex-
+Our approach follows the recipe of geometry foundation            hibit limited applicability [65]. Unlike these approaches, we
+models that train visual transformers with straightforward        repurpose these models for occupancy prediction by intro-
+point-level objectives on diverse, large-scale datasets. Unlike   ducing segmentation forcing to enhance geometric fidelity
+those prior works, we specialize in the task of occupancy         while enabling segmentation output. We further propose a
+prediction and focus exclusively on outdoor urban datasets,       novel pointmap rendering pipeline to enable complete geom-
+which we argue is essential for optimal adaptation to the         etry beyond visible scenery.
+unique characteristics of urban scene perception. A major         3D occupancy prediction . This task, which originates
+challenge in outdoor urban scenarios is the sparsity of super-    from 3D scene completion [53], aims to assign an occupancy
+vised LiDAR point clouds, which leads to irregular predic-        state to each voxel in a 3D volume. Initially proposed for
+tions in non-supervised regions and exacerbates the difficulty    indoor depth scenes [53], it expanded to outdoor LiDAR [1,
+of geometry completion, particularly in highly cluttered ar-      7, 49, 73] and was later adapted for multi-view images [5].
+eas. To address this, we introduce Segmentation Forcing,          Subsequent supervised research has focused on projection
+a distillation strategy that enriches geometry-focused fea-       mechanisms [5, 34, 79], efficient representations [23, 25, 37,
+tures with segmentation awareness and thus helps regularize       51, 88], network architectures [34, 41, 85], and benchmark
+predictions with consistent segmentation cues of object in-       creation [35, 40, 59]. However, these methods’ reliance on
+stances and homogeneous regions. For geometry completion,         dense, voxel-wise annotations limits their scalability.
+we develop a Novel View Rendering pipeline that infers arbi-          Self-supervised methods mitigate this label dependency
+trary novel-view geometry from a global scene memory. Our         by training on posed images, often via volume render-
+rendering pipeline enables Test-time View Augmentation,           ing [6, 70]. Subsequent NeRF-based approaches have im-
+allowing us to densify and complete scenes at both the point-     proved performance through better losses [21, 24, 83], op-
+and voxel-levels. Fig. 1 illustrates our model. In summary,       timized ray sampling [6, 75, 83], and enhanced represen-
+our contributions are three-fold:                                 tations by distilling foundation models [27, 52, 64]. More
+• We propose a generalized 3D occupancy framework, Oc-            recently, 3D Gaussian Splatting has emerged as a more effi-
+   cAny, the first designed to infer dense 3D occupancy and       cient alternative to NeRF [9, 15]. However, these approaches
+   segmentation features for out-of-domain unconstrained ur-      generally require precise camera information and in-domain
+   ban scenes. A unified OccAny model can operate on either       training data. [15] is a partial exception, avoiding 6D poses
+   sequential, monocular or surround-view images.                 via camera overlap, but still requires camera intrinsics and
+• We introduce Segmentation Forcing, a novel regularization       domain-specific information (i.e., adjacent camera overlap).
+   strategy to mitigate the sparsity of LiDAR supervision.        Other works [28, 43, 80, 87] focus on pseudo-label gener-
+• We develop a Novel View Rendering pipeline targeting            ation, using open-vocabulary foundation models [28, 87]
+   geometry completion.                                           and sequence-level bundle adjustment [43]. While models
+OccAny is trained on five urban datasets and evaluated on         trained on these pseudo-labels show promising cross-dataset
+two out-of-distribution occupancy datasets: SemanticKITTI         generalization, they remain limited to specific settings.
+and Occ3D-NuScenes. OccAny significantly outperforms
+baseline visual geometry networks and performs on par with        3. Method
+domain-specific SOTA self-supervised occupancy networks
+trained directly on SemanticKITTI and Occ3D-NuScenes.             We build OccAny, a 3D occupancy framework that can gen-
+                                                                  eralize to arbitrary out-of-domain urban scenes. To this end,
+2. Related works                                                  we adopt the transformer architecture from the Dust3r fam-
+                                                                  ily and train the model on multiple urban datasets using
+Visual geometry foundation model. Dust3r [66] intro-              standard point-level objectives commonly employed in prior
+duced the visual geometry foundation model, which uses            works [3, 63, 66]. OccAny is supervised with metric-scale
+large-scale pointmap prediction to solve diverse 3D tasks.        point-clouds enabling metric predictions at test time, a key
+                      3D Reconstruction                                                           Novel-View Rendering
+                      Scene memory                                                                  Scene memory
+
+
+                                                                                                                   Linear
+
+
+
+                                                                   Projection
+                                     Linear
+
+                                                                                         Embed
+           Embed
+
+
+
+                                                                                                                    MLP
+                                      MLP
+
+
+
+                                                               Poses
+
+                    SAM2
+Loss
+        Frozen                                       LiDAR                                                                         LiDAR
+                                                                                                 SAM2
+        Trainable
+
+
+Figure 2. OccAny Training is done in two stages: (i) 3D Reconstruction infers 3D scene using Nrec reconstruction frames and (ii)
+                                                                                        Nrnd
+Novel-View Rendering renders geometry of Nrnd new views having camera poses {Tj }j=1         . Segmentation Forcing with SAM2 features
+helps regularize and improve geometry prediction. The scene memory M is dynamically updated during reconstruction, while during
+rendering, the final scene memory output from the reconstruction stage is used without updating
+
+                                                                                                                          ′   ′
+element in occupancy prediction. We propose two novel                           • SAM2-like feature maps Fi ∈ RH ×W ×C ,
+strategies Segmentation Forcing and Novel View Rendering                        • global pointmaps Pglobal
+                                                                                                        i,1  ∈ RH×W ×3 in the global camera
+to accommodate the unique characteristics of 3D occupancy                         coordinate of the reference frame 1,
+                                                                                                                 H×W ×3
+prediction in urban environments.                                               • local pointmaps Plocali,i ∈ R           in the local camera
+    Fig. 2 illustrates OccAny training process, which consists                    coordinate of the current frame i,
+of two stages: 3D Reconstruction and Novel View Rendering.                      • confidence maps Ci ∈ RH×W ,
+For each frame sequence, we randomly select N frames for                        • and camera poses vi ∈ R7 inferred by registering the
+training. In the reconstruction stage, we set the number of                       global and local pointmaps.
+reconstruction frames to Nrec = N . In the rendering stage,                     For each frame i ∈ [3, Nrec ], a scene memory Mi−1 of all
+we use non-overlapping sets of Nrec reconstruction frames                       historical reconstruction frames 1..i − 1 is used in the decod-
+and Nrnd rendering frames, with N = Nrec + Nrnd .                               ing process to infer the geometry of the current frame i via
+                                                                                cross-attention between tokens of frame i and memory to-
+3.1. 3D Reconstruction with Segmentation Forcing                                kens in Mi−1 . The scene memory Mi is then constructed by
+The 3D Reconstruction stage aims to recover the scene ge-                       concatenating Mi−1 with the decoder tokens of the current
+ometry from a set of reconstruction frames, providing the ge-                   frame i. To initialize, M2 is formed by concatenating the
+ometry basis for the subsequent novel-view rendering stage.                     decoder tokens of the first two frames. With a slight abuse
+In this stage, OccAny extends MUSt3R [3], a multi-view ge-                      of notation, we use M without a subscript to denote the final
+ometry network, by adding a SAM2 feature prediction head.                       global scene memory, which aggregates information from the
+                                                                                                                                ′   ′
+
+SAM2 [47] is a foundation model designed for promptable                         entire sequence; that is, M ≡ MNrec ∈ RH ×W ×(C·Nrec ) .
+visual segmentation in images and videos; its features are                          The decoder is followed by linear heads for pointmap
+thus rich in high-fidelity segmentation cues and are benefi-                    and confidence prediction, and an MLP head for SAM2-like
+cial for resolving geometric ambiguity. The Segmentation                        feature prediction. Because the geometry and segmentation
+Forcing loss compels OccAny to predict SAM2-like features.                      tasks differ in nature, we introduce two learnable task tokens:
+Our strategy regularizes geometry prediction by leveraging                      tg for the pointmap heads and ts for the SAM2 head. These
+segmentation cues to enforce spatial and temporal feature                       tokens are added to all decoder tokens before the correspond-
+consistency, thereby improving performance, especially in                       ing head is applied. For clarity, we omit task tokens in the
+regions where LiDAR supervision is sparse.                                      equations and only visualize them in Fig. 2.
+   OccAny processes Nrec reconstruction frames                                      The SAM2 head consists of an MLP with two linear lay-
+{Ii }N rec
+            ∈ RH×W ×3 as multi-view inputs to recon-                            ers followed by two upsampling layers. Each upsampling
+     i=1
+struct the 3D scene. We feed Nrec frames in chronological                       layer uses bilinear interpolation to resize the features, fol-
+order through a shared reconstruction encoder E followed by                     lowed by a convolution, layer norm, and GELU.
+a shared decoder D. The first frame is always designated as                         In summary, the output of this stage is:
+the reference frame; all non-reference frames are identified                                          
+                                                                                                                  global
+                                                                                                                                             
+                                                                                                                                        Nrec
+by a specialized token added at the beginning of the shared                     D(E({Ii }N                                local
+                                                                                            i=1 )) = M, {Fi , Pi,1 , Pi,i , Ci , vi }i=1
+                                                                                              rec
+                                                                                                                                               .
+decoder. The two transformers produce, for each frame Ii :                                                                                   (1)
+3.2. Novel-View Rendering                                                                                                Reconstruction view
+
+                                                                                                                         Novel view
+We train a rendering encoder Ee and decoder D       e to pre-
+dict pointmaps and SAM2-like features for arbitrary novel                         3D Reconstruction
+views along the reconstruction camera trajectories {vi }N     rec
+                                                            i=1
+(cf . Eq. (1)). The reconstruction modules E, D are frozen,
+and their outputs serve as inputs to the rendering stage.
+
+
+                                                                                                                     Interpolate
+    During training, we sample Nrec reconstruction frames
+and Nrnd rendering frames from the same sequence; the                      Novel-View Rendering with TTVA
+
+first frame always belongs to the reconstruction set. Let
+{Tj }N j=1 be the camera poses of rendering frames Ij . Our
+         rnd                                           e                                                                           3D Occupancy
+goal is to render pointmaps and SAM2-like features for
+each Tj , conditioned on reconstruction outputs. Rendering
+frames are used only for loss computation.
+Tokenization.          We merge the global pointmaps
+{Pglobal   Nrec
+    i,1 }i=1     into a single point cloud Pglobal in the
+reference-frame coordinate system. Projecting Pglobal into           Figure 3. OccAny inference undergoes two stages: (i) 3D recon-
+                                                                     struction to retrieve Nrec pointmaps with predicted camera poses
+{Tj }N j=1 yields Nrnd xyz-images and point-to-pixel corre-
+         rnd
+                                                                     {vi }N  rec
+                                                                           i=1 , and (ii) novel-view rendering with TTVA sampled along
+spondences, enabling 2D projection of SAM2-like features             the trajectory of {vi }N rec
+                                                                                            i=1 . 3D occupancy is obtained by aggregat-
+and confidence maps into each novel view. Each modality              ing all pointmaps and voxelizing them with trilinear interpolation.
+image is processed by an MLP; the results are concatenated
+and linearly projected to form novel-view tokens {Xj }N      rnd
+                                                           j=1 .
+                                                                     3.3. OccAny Inference
+RoPE is used for positional encoding universally.                    We first retrieve the reconstructed pointmaps, SAM2-like
+Rendering.         Because reconstruction frames cover the           features and the registered camera poses of all Nrec input
+scene only partially, projected novel views contain missing          frames from the 3D Reconstruction stage. We then randomly
+areas and projection artifacts. The rendering transformers           sample novel views around the predicted camera trajectory
+learn to complete missing geometry and correct projection            {vi }N  rec
+                                                                           i=1 (cf . Eq. (1)) and pass them through the Novel View
+errors, producing denser pointmaps.                                  Rendering (NVR) stage to infer the novel-view pointmaps
+    The rendering encoder Ee contains 6 transformer blocks,          and segmentation features (cf . Eq. (2)). The final 3D occu-
+processing novel-view token representations X to predict             pancy is obtained by aggregating all pointmaps from both
+encoder tokens. During training, we distill knowledge from           stages and voxelizing them into a dense grid via trilinear
+the large reconstruction encoder E (24 transformer blocks) to        interpolation. The inference protocol is visualized in Fig. 3.
+the small rendering encoder Ee through the Lenc loss (defined        OccAny is versatile and can predict 3D occupancy for either
+in Sec. 3.4). This helps facilitate the optimization process         sequential, monocular, or surround-view inputs. Predicted
+by providing an auxiliary supervision signal, encouraging            SAM2-like features can be directly used for segmentation.
+the rendering encoder to mimic the tokens produced by the            NVR Inference. Thanks to NVR, we can use arbitrary
+larger teacher reconstruction encoder.                               views at test-time to help infer occlusion; this strategy is
+    The rendering decoder D e has the same architecture as the       coined Test-time View Augmentation (TTVA). We first posi-
+reconstruction decoder D and is initialized from its weights.        tion novel camera views uniformly every ρfwd meters along a
+We also introduce two learnable task tokens e tg and e
+                                                     ts , initial-   straight path along the trajectory of predicted poses {vi }N rec
+                                                                                                                                i=1 .
+ized from tg and ts . The scene memory M obtained from               At each of those Nfwd sampled positions, we vary horizontal
+the reconstruction stage remained fixed (cf . Eq. (1)) and           viewing angles Φ={0, ±ϕ} and shift the camera by a lateral
+is used by D e to render the final set of outputs. During de-        amount of ±ρlat . Fig. 6 illustrates the NVR setups.
+coding, D applies cross-attention between decoder tokens
+           e                                                         Segmentation w/ SAM2-like features.                 We apply
+and the memory tokens in M, making possible reference                Grounded SAM2 [48] pipeline by feeding the first frame to
+to the whole reconstructed scene. Intuitively, the explicit          GroundingDINO [38] and obtain candidate bounding boxes
+reconstruction outputs from the previous stage guides the            of all semantic classes of interest. We then use the pretrained
+rendering, while the implicit memory provides supporting             prompt decoder of SAM2 to prompt OccAny’s predicted
+information to correct and complete the scene. Segmentation          SAM2-like features with the obtained bounding boxes, re-
+Forcing is also applied to regularize novel-view predictions.        sulting in dense semantic masks for the first frame. Semantic
+    In summary, output of the rendering stage is written:            masks are then propagated through the entire scene with
+                                                                     SAM2 video tracking. Finally we assign the predicted occu-
+  D(M, e
+  e         Nrnd
+       E({X}j=1  )) = {F   e global , P
+                       ej, P                    e j }Nrnd . (2)
+                                      e local , C                    pancy voxels with predicted semantic classes.
+                             j,1        j,j          j=1
+3.4. Training Losses                                               decoder D for 3D reconstruction. Input frames are resized
+Both stages are trained using the same set of losses, i.e.         to 512-width with varying aspect ratios. We sample training
+global- and local- pointmap loss Lglo , Lloc , and Segmenta-       sequences with minimum length N =6 and maximum length
+tion Forcing loss Lforcing , with the exception of the rendering   N =10. Frames are sampled at 2Hz in all datasets.
+encoder distillation loss Lenc , which is applied only in the          In the rendering stage, we initialize D
+                                                                                                             e with the pretrained
+rendering stage. We only describe common losses in the             weights of D. We keep the same sequence length N ∈
+reconstruction stage for brevity.                                  [6, 10], and randomly select among those Nrnd frames as
+                                                                   rendering views; the remaining Nrec = N − Nrnd are used
+Pointmap Losses Lglo , Lloc .         The loss weights the dif-
+                                                                   for reconstruction. The first frame serves as reference and it
+ference between the predicted pointmap Pglobali,1    and ground    is always part of the reconstruction set.
+truth P∗i,1 using the predicted confidence map Ci [3]:
+                                                                   Evaluation. We evaluate the generalization of OccAny
+             Nrec                                                  on two out-of-domain benchmarks: SemanticKITTI [1] and
+          1 X
+                  Ci ⊙ Pglobal − P∗i,1                             Occ3D-NuScenes [59], detailed in Sec. A.
+                                                    
+Lglo =                  i,1                − α log Ci ,
+         |s| i=1                         1                             We use three evaluation settings:
+                                                                   • Sequence: a sequence of 5 frames coming from a single
+where ⊙ denotes element-wise multiplication with channel-             camera on SemanticKITTI and Occ3D-NuScenes,
+wise broadcasting, and α controls the regularization strength,     • Monocular: a single input frame on SemanticKITTI,
+and s is the normalization scale [3, 65]. The local pointmap       • Surround-view: all surrounding frames at a single timestep
+loss Lloc is formulated identically.                                  on Occ3D-NuScenes.
+Geometry-aware Segmentation Forcing Loss Lforcing .                NVR inference.          In the Sequence and Surround-view
+We employ a Mean Squared Error (MSE) loss. We use                  settings, we use the augmentation strategy TTVA with
+the same confidence map C in pointmap losses above to              Nfwd = 10, forward shift ρfwd of 3 m, and lateral shift
+weight the MSE error:                                              ρlat of 2 m. In the Monocular setting, we sample denser and
+                          Nrec                                     use Nfwd = 50, forward shift ρfwd of 1 m, lateral shift ρlat
+                      1 X                       2
+       Lforcing =    ′  ′      Ci ⊙ (Fi − F∗i ) ,           (3)    of 2 m. All settings use horizontal angle ϕ of {0◦ , ±60◦ }.
+                    H W i=1                     2
+                                                                   Baselines.       We compare OccAny against four strong
+                                                                   baselines: MUSt3R [3], CUT3R [65], VGGT [63], AnyS-
+where Nrec is the number of reconstruction frames. Since C
+                                                                   plat [29], and Depth Anything 3 (DA3) [36]. Among them,
+represents the geometry confidence learned by the pointmap
+                                                                   CUT3R is trained only in the online setting. AnySplat is an
+head, our weighting forces the network to focus on high-
+                                                                   VGGT extension with Gaussian Splatting [30] for novel view
+confidence areas and ignore low-confidence ones like sky.
+                                                                   synthesis and for improving geometric consistency. MUSt3R
+We note that Lforcing does not update the confidence head.
+                                                                   and CUT3R output metric-scale pointmaps, whereas VGGT
+Encoder Distillation Loss Lenc . This loss distills knowl-         and AnySplat produce scale-invariant pointmaps. To resolve
+edge from the larger teacher reconstruction encoder E (24          the scale ambiguity of VGGT and AnySplat, we calibrate
+layers) to the smaller student rendering encoder Ee (6 layers).    their depth predictions with Metric3Dv2 [22] using their
+It minimizes the squared L2 distance between the output            predicted camera intrinsics; those two variants are presented
+tokens from both encoders. Given the output tokens from            as VGGT† and AnySplat† . For DA3, we use DA3-LARGE
+                                 Nrnd
+the rendering encoder E({X
+                         e    j }j=1 ) and the reconstruction      to estimate global point map and DA3METRIC-LARGE for
+encoder E({eIj }Nj=1 ), the loss is written as:
+                  rnd
+                                                                   metric scaling. Since AnySplat and CUT3R support novel-
+                                                                   view synthesis, we also apply our proposed TTVA strategy
+                       N
+                       Xrec
+                                               2                   to improve those, referred to as CUT3R* and AnySplat*† .
+              Lenc =          E(eIj ) − E(X
+                                        e j)       ,               All models are tested on the same input resolution, with a
+                                               2
+                       j=1
+                                                                   very slight difference depending on the patch-size.
+                                                                       For reference, we also report published results from
+where {Iej }Nrec
+            j=1 are the novel-view images.
+                                                                   vision-based self-supervised occupancy models trained in-
+                                                                   domain, which are heavily biased to dataset-specific charac-
+4. Experiments
+                                                                   teristics especially camera intrinsics and extrinsics. We com-
+Training. OccAny is trained on a mixture of five urban             pare against self-supervised methods as both do not require
+datasets, using images from all cameras and projected Li-          in-domain 3D ground-truth for training. However, OccAny
+DAR pointmap as ground truth: Waymo [55], DDAD [19],               is completely zero-shot while self-supervised methods are
+PandaSet [74], VKITTI2 [2], and ONCE [42].                         trained on in-domain calibrated data.
+   In the reconstruction stage, we initialize with                 Metrics. Similar to [5, 24], we use the standard 3D occu-
+MUSt3R [3], freeze the encoder E and only train the                pancy metrics Precision, Recall, and Intersection over Union
+                      Input                   MUSt3R                         VGGT†                          CUT3R*                                AnySplat*†         OccAny (ours)                         GT
+
+
+
+
+ Sequence
+
+
+
+
+ Surround-view
+
+
+
+
+             ■bicycle ■car ■motorcycle ■truck ■other vehicle ■person, pedestrian ■bicyclist ■motorcyclist ■road ■parking ■sidewalk ■other ground ■building, manmade ■fence ■vegetation ■trunk ■terrain ■pole ■traffic sign
+
+                                                                                       ■barrier ■bus ■construction vehicle ■traffic cone ■trailer
+
+Figure 4. Occupancy predictions of OccAny and baselines on a sequence and a surround view. We visualize here predicted voxels. For
+qualitative analysis, we overlay the semantic ground-truth colors on predicted voxels to better highlight class-wise gains. False positive
+voxels are painted in gray without any overlayed color. Compared to baselines, our occupancy predictions are denser and more accurate.
+
+                                                Semantic KITTI                    Occ3D-NuScenes                               Test Method                          Venue          Res.       Prec. Rec. IoU
+Method                         Venue
+                                            Res.     Prec. Rec. IoU           Res.     Prec. Rec. IoU
+                                                                                                                                                 MonoScene [5]       CVPR’22 1220x370 13.15 40.22 11.18
+
+
+                                                                                                                                 in-domain
+MUSt3R [3]      CVPR’25 512x160 18.38 25.58 11.97 512x288 19.27 28.60 13.01                                                                      SceneRF [6]         ICCV’23 1220x370 17.28 40.96 13.84
+CUT3R [65]      CVPR’25 512x160 25.72 21.11 13.11 512x288 24.69 16.57 11.01                                                                      SelfOcc [24]        CVPR’24 1220x370 34.83 37.31 21.97
+CUT3R* [65]     CVPR’25 512x160 27.05 27.92 15.93 512x288 29.44 30.50 17.62                                                                      Splatter Image [56] CVPR’24 1220x370 11.30 53.93 10.30
+VGGT† [63]      CVPR’25 518x168 36.35 22.62 15.20 518x294 38.34 26.23 18.45
+                                                                                                                                                 Hi-Gaussian [75] ICCV’25 1220x370 17.39 59.72 15.56
+AnySplat† [29] TOG’25 518x168 18.22 35.62 11.67 518x294 26.67 36.93 18.33
+                                                                                                                                                 OccNeRF [83]         TIP’25 1220x370 35.25 39.27 22.81
+AnySplat*† [29] TOG’25 518x168 14.53 47.48 12.39 518x294 24.42 42.48 18.35
+DA3 [36]        ICLR’26 518x168 26.37 28.13 15.76 518x294 51.25 23.64 19.30                                                                      MUSt3R [3]        CVPR’25 512x160 15.29 12.24 7.29
+OccAnybase         –    512x160 43.38 20.37 16.09 512x288 48.09 20.97 17.10
+                                                                                                                                                 CUT3R [65]        CVPR’25 512x160 33.32 8.64 7.37
+
+
+
+                                                                                                                                 out-of-domain
+OccAny             –    512x160 36.79 46.70 25.91 512x288 36.09 40.39 23.55
+                                                                                                                                                 CUT3R* [65]       CVPR’25 512x160 33.47 17.59 13.03
+*: use TTVA † : scaled with Metric3Dv2 [22].
+OccAnybase : w/o Segmentation Forcing & Novel-view Rendering.                                                                                    VGGT† [63]        CVPR’25 518x168 25.59 14.49 10.19
+                                                                                                                                                 AnySplat† [29]    TOG’25 518x168 17.97 20.39 10.56
+Table 1. Sequence setting. Occupancy prediction on Se-                                                                                           AnySplat*† [29]   TOG’25 518x168 14.61 35.21 11.52
+manticKITTI and Occ3D-NuScenes.                                                                                                                  DA3 [36]          ICLR’26 518x168 23.98 14.54 9.95
+                                                                                                                                                 OccAnybase           –    512x160 41.24 14.49 12.01
+                                                                                                                                                 OccAny               –    512x160 45.64 33.66 24.03
+                                                                                                                               *: use TTVA † : scaled with Metric3Dv2 [22].
+(IoU) to assess geometry quality; mean IoU (mIoU) is used                                                                      OccAnybase : w/o Segmentation Forcing & Novel-view Rendering.
+for semantic segmentation. Following open-vocabulary Li-
+                                                                                                                         Table 2. Monocular setting. Occupancy results with Monocular
+DAR semantic segmentation works [17, 45, 50], we also
+                                                                                                                         input on SemanticKITTI following [6, 24]. Results for MonoScene
+report performance on super classes, denoted as mIoUsc .                                                                 and Splatter Image are taken from [6, 75].
+This helps evaluate results at a coarser semantic level, allevi-
+ating the impact of “prompting and text-to-image alignment”
+limitations [45] especially on semantically confusing classes,
+                                                                                                                         (CUT3R*) by roughly 10 points. A similar trend is observed
+e.g., “car” vs. “other-vehicle”.
+                                                                                                                         on Occ3D-NuScenes, where OccAny achieves 23.55% IoU,
+                                                                                                                         significantly outperforming baselines; of note, some base-
+4.1. Main results
+                                                                                                                         lines are already enhanced with post-hoc metric scaling and,
+Sequence. In the Sequence setting ( Tab. 1), OccAny sur-                                                                 if applicable, TTVA. This demonstrates OccAny’s ability to
+passes all other zero-shot baselines. On SemanticKITTI,                                                                  effectively complete geometry from limited-view sequence
+it reaches 25.91% IoU, surpassing the nearest baseline                                                                   without in-domain training, thanks to Segmentation Forcing
+                                 Input     w/o forcing         w/ forcing                    GT                          Input                    w/o NVR                        w/ NVR                      GT
+
+
+
+
+Sequence                                                                                            Sequence
+
+
+
+
+Surround-view                                                                                       Surround-view
+
+
+
+                                                (a) Segmentation Forcing                                                                               (b) Novel-View Rendering
+Figure 5. Qualitative ablation shows the gains from Segmentation Forcing and Novel-View Rendering. Voxel colorization follows Fig. 4.
+The two proposed strategies significantly improve the density and the accuracy of occupancy predictions.
+
+                                                                                                                                                                       Semantic KITTI sequence   Occ3D-NuScenes surround-view
+                Test Method                          Venue          Res.        Prec. Rec.    IoU                   Method                                  Venue
+                                                                                                                                                                        Res.     mIoU   mIoUsc    Res.     mIoU     mIoUsc
+
+                                  SelfOcc [24]      CVPR’24 800x450     –     – 45.01                               MUSt3R [3] + SAM2 [47]                 CVPR’25     512x160   3.22    5.96    512x288   2.43       3.84
+
+
+
+
+                 in-domain
+                                                                                                                    CUT3R [65] + SAM2 [47]                 CVPR’25     512x160   4.15    6.72    512x288   2.40       2.75
+                                  OccNeRF [83]       TIP’25   672x336 57.20 55.47 39.20                             CUT3R* [65] + SAM2 [47]                CVPR’25     512x160   4.53    8.18    512x288   3.06       3.99
+                                  DistillNeRF [64] NeuRIPS’24 400×228   –     – 29.11                               VGGT† [63] + SAM2 [47]                 CVPR’25     518x294   3.47    6.76    518x294   4.39       6.49
+                                                                                                                    AnySplat† [29]+ SAM2 [47]              TOG’25      518x168   3.37    6.83    518x294   3.96       5.97
+                                  SimpleOcc [14]     TIV’24   672x336 41.91 64.02 33.92                             AnySplat*† [29]+ SAM2 [47]             TOG’25      518x168   3.86    7.51    518x294   4.44       6.51
+                                  GaussTR [28]      CVPR’25 896x504     –     – 45.19                               DA3 [36]+ SAM2 [47]                    ICLR’26     518x168   4.92    9.56    518x294   4.55       6.29
+                                                                                                                    OccAny w/o forcing + SAM2 [47]            –        512x160   6.83    12.01   512x288   6.17       8.96
+                                                                                                                    OccAny                                    –        512x160   7.28    13.53   512x288   6.66      10.32
+                                  MUSt3R [3]        CVPR’25      512x288 20.79 28.29 13.61                          *: use TTVA   †
+                                                                                                                                      : scaled with Metric3Dv2 [22].
+                                  CUT3R [65]        CVPR’25      512x288 32.19 7.93 6.79
+
+
+
+                 out-of-domain
+                                  CUT3R* [65]       CVPR’25      512x288 40.60 26.73 19.21                          Table 4. Semantic Occupancy Prediction with GSAM2 [48].
+                                  VGGT† [63]        CVPR’25      518x294 41.56 28.64 20.42
+                                  AnySplat† [29]    TOG’25       518x294 29.35 40.80 20.59
+                                  AnySplat*† [29]   TOG’25       518x294 24.52 57.65 20.78
+                                  DA3 [36]          ICLR’26      518x294 53.26 23.75 19.65
+                                                                                                            ting on SemanticKITTI (Tab. 2), OccAny demonstrates re-
+                                  OccAnybase           –         512x288 59.58 21.19 18.53                  markable generalization. It achieves 24.03% IoU, outper-
+                                  OccAny               –         512x288 45.04 58.54 34.15                  forming all other zero-shot baselines by significant mar-
+                *: use TTVA † : scaled with Metric3Dv2 [22].                                                gins (e.g., +11.00% IoU over CUT3R* w/ TTVA). Notably,
+                OccAnybase : w/o Segmentation Forcing & Novel-view Rendering.
+                                                                                                            it significantly surpasses several in-domain self-supervised
+           Table 3. Surround-view setting. More results are in Tab. 8.                                      methods like SceneRF (+10.19%); OccAny even surpasses
+                                                                                                            self-supervised SOTAs SelfOcc (+2.06%) and OccNeRF
+and Novel-View Rendering. The OccAnybase variant, which                                                     (+1.22%), despite never been trained on SemanticKITTI.
+is equivalent to fine-tuning MUSt3R on our datasets, was                                                     Surround-view. In the Surround-view setting on Occ3D-
+trained without the two proposed strategies and obtained                                                     NuScenes Tab. 3, OccAny maintains its lead among zero-
+only marginal improvements over baselines.                                                                   shot methods with 34.15% IoU, and achieves better per-
+   Wrong metric reasoning leads to voxels predicted outside                                                  formance than some in-domain approaches like Distill-
+of the scene, significantly degrading the performance. The                                                   NeRF/SimpleOcc, yet remains behind more recent methods.
+scale-invariant design of VGGT and AnySplat is not well-                                                    Semantic Occupancy. We further evaluate 3D semantic
+suited for the occupancy task, unlike OccAny with metric                                                    occupancy (Tab. 4) by applying Grounded SAM2 pipeline di-
+prediction by design. The Gaussian Splatting of AnySplat,                                                   rectly on OccAny’s segmentation features. OccAny achieves
+while favorable for synthesizing compelling images, pro-                                                    the highest mIoU and mIoUsc across both datasets, com-
+duces lots of geometric artifacts, thereby hallucinating lots                                               pared to baselines using a separated SAM2 model to produce
+of noises and harming geometry prediction. Fig. 4 visualizes                                                segmentation features. The comparison with the variant “Oc-
+the occupancy results.                                                                                      cAny w/o forcing + SAM2” confirms that our Segmentation
+Monocular.        In the more challenging Monocular set-                                                    Forcing strategy leads to a unified and simpler solution to
+Method                           Semantic KITTI sequence                             Occ3D-NuScenes surround-view                       RGB              low             med             high
+             Res.                  Pre. Rec. IoU mIoU mIoUsc                    Res.        Pre. Rec. IoU mIoU mIoUsc
+OccAny 512x160 36.79 46.70 25.91 7.28                                  13.53 512x288 45.04 58.54 34.15 6.66               10.32
+OccAny+ 512x160 38.12 49.14 27.33 6.48                                 13.30 512x288 46.38 54.66 33.49 7.20               11.50
+
+
+Table 5. Changing the base foundation models used in OccAny
+to DA3 [36] and SAM3 [8] results in the OccAny+ variant.
+                                                                                                                                  Figure 7. PCA visualization of our segmentation features of
+          NVR
+                                                                                                                                  multi-view sequences. Low-resolution features capture high-level
+                    geo-aware
+                                tg + t s         SemKITTI seq.                         SemKITTI single
+         Lforcing                  Lenc    IoU       ∆ IoU                     IoU              ∆ IoU
+                                                                                                                                  semantics (e.g., separating cars, buildings, and roads), while high-
+                                                                                                                                  resolution features capture low-level details such as boundaries and
+         ✗           19.64                                             -6.27 11.55                               -12.48
+             ✗       24.23     -1.68                                         21.73       -2.30                                    textures. Features remain consistent across different views.
+               ✗     24.88   -1.03                                           23.02   -1.01
+                 ✗   25.04  -0.87                                            22.67    -1.36                                           Input        Instance Seg.        Input        Instance Seg.
+                   ✗ 24.99  -0.92                                            23.46 -0.57
+             OccAny 25.91 —                                                  24.03 —
+
+Table 6. Ablation results on SemanticKitti. The “geo-aware”
+stands for applying geometry confidence maps C in the segmenta-
+tion forcing loss (cf . Eq. (3)).
+
+                                  w/o TTVA                                     19.64               IoU (%)
+                                                           10 views
+
+                                   +forward                                            21.41
+                                                    1m
+
+
+                                +larger step                                            21.88
+                                                    3m
+
+                                                                 -60
+                                    +rotate                                                            25.58
+                                                                 +60
+
+
+
+                                                     -2m                                                                          Figure 8. Instance segmentation of cars with OccAny’s features.
+                         +lateral move                                                                   25.91
+                                                    +2m
+
+
+                                                                          19           22         25           28
+
+      Figure 6. Ablating NVR inference on SemanticKITTI                                                                           mentation features of OccAny using PCA, as shown in Fig. 7.
+                                                                                                                                  Low-resolution features appear to cluster semantically simi-
+                                                                                                                                  lar regions, while high-resolution features seem to capture
+better predict geometry and segmentation.                                                                                         fine details like boundaries and textures, both helping regular-
+Impact of base foundation models. We change the foun-                                                                             ize and improve occupancy prediction (cf . Fig. 5 & Tab. 6).
+dation models used in OccAny to DA3 [36] and SAM3 [8],                                                                                Similar to SAM2, our segmentation features remain spa-
+resulting in the OccAny+ variant, detailed in Sec. A.3.                                                                           tially and temporally consistent. This consistency enables
+Tab. 5 and Sec. B show that OccAny benefits from advances                                                                         instance segmentation via prompting with object instances
+in generic foundation models, while being independently                                                                           detected by Grounding DINO. In Fig. 8, we show some
+and orthogonally effective for occupancy prediction.                                                                              qualitative results when performing instance segmentation
+                                                                                                                                  directly on our segmentation features.
+4.2. Analysis
+Method ablation.          Tab. 6 analyzes the contribution of                                                                     5. Conclusion
+each proposed component. Removing Test-Time View Aug-
+                                                                                                                                  We propose for the first time a generalized 3D occupancy net-
+mentation (TTVA) causes the most significant drop (−6.27%
+                                                                                                                                  work, called OccAny, that is trained once and perform zero-
+in sequence- and −12.47% in monocular setting), highlight-
+                                                                                                                                  shot inference on arbitrary out-of-domain sequential, monoc-
+ing its critical role in geometry completion. The rendering-
+                                                                                                                                  ular and surround-view unposed data. With the proposed
+specific losses LEnc , geometry-aware Lforcing , and the task
+                                                                                                                                  Segmentation Forcing and Novel-View Rendering strate-
+tokens also consistently contribute to the final performance,
+                                                                                                                                  gies, OccAny outperforms generic visual-geometry founda-
+proving their effectiveness. Fig. 5 shows gains brought by
+                                                                                                                                  tion models on occupancy prediction. OccAny surpasses
+Segmentation Forcing and Novel-view Rendering (TTVA).
+                                                                                                                                  several in-domain self-supervised models, while remaining
+NVR inference. We ablate NVR inference in Fig. 6. Start-                                                                          behind more recent ones. Our work introduces a novel frame-
+ing from the baseline without TTVA, adding simple forward                                                                         work for occupancy prediction prioritizing scalability and
+movement helps complete distant geometry (+1.83%). In-                                                                            generalization, paving the way toward the next generation of
+troducing rotations and lateral shifts further helps complete                                                                     versatile and generalized occupancy networks. The gap to
+the geometry by resolving occlusions from diverse views,                                                                          fully-supervised in-domain performance remains substantial,
+improving IoU by +4.15% and resulting in the final 25.91%.                                                                        leaving room for future improvements in this direction.
+Promptable segmentation feature. We visualize the seg-
+                                                                      [13] Angela Dai, Angel X Chang, Manolis Savva, Maciej Halber,
+Acknowledgment. This work was granted access to the HPC resources          Thomas Funkhouser, and Matthias Nießner. Scannet: Richly-
+of IDRIS under the allocations AD011014102R2, AD011013540R1 made
+                                                                           annotated 3d reconstructions of indoor scenes. In CVPR,
+by GENCI. We acknowledge EuroHPC Joint Undertaking for awarding the
+project ID EHPC-REG-2025R01-032 access to Karolina, Czech Republic.        2017. 1
+                                                                      [14] Wanshui Gan, Ningkai Mo, Hongbin Xu, and Naoto Yokoya.
+References                                                                 A comprehensive framework for 3d occupancy estimation in
+                                                                           autonomous driving. IEEE TIV, 2024. 7
+ [1] Jens Behley, Martin Garbade, Andres Milioto, Jan Quen-           [15] Wanshui Gan, Fang Liu, Hongbin Xu, Ningkai Mo, and Naoto
+     zel, Sven Behnke, Cyrill Stachniss, and Juergen Gall. Se-             Yokoya. Gaussianocc: Fully self-supervised and efficient 3d
+     mantickitti: A dataset for semantic scene understanding of            occupancy estimation with gaussian splatting. In ICCV, 2025.
+     lidar sequences. In ICCV, 2019. 2, 5, 13                              1, 2, 14
+ [2] Yohann Cabon, Naila Murray, and Martin Humenberger. Vir-         [16] Shenyuan Gao, Jiazhi Yang, Li Chen, Kashyap Chitta, Yihang
+     tual kitti 2. In arXiv, 2020. 5                                       Qiu, Andreas Geiger, Jun Zhang, and Hongyang Li. Vista:
+ [3] Yohann Cabon, Lucas Stoffl, Leonid Antsfeld, Gabriela                 A generalizable driving world model with high fidelity and
+     Csurka, Boris Chidlovskii, Jerome Revaud, and Vincent                 versatile controllability. In NeurIPS, 2024. 15
+     Leroy. Must3r: Multi-view network for stereo 3d recon-           [17] Simon Gebraad, Andras Palffy, and Holger Caesar. Leap:
+     struction. In CVPR, 2025. 2, 3, 5, 6, 7                               Consistent multi-domain 3d labeling using foundation models.
+ [4] Holger Caesar, Varun Bankiti, Alex H. Lang, Sourabh Vora,             In ICRA, 2025. 6
+     Venice Erin Liong, Qiang Xu, Anush Krishnan, Yu Pan, Gi-         [18] Andreas Geiger, Philip Lenz, and Raquel Urtasun. Are we
+     ancarlo Baldan, and Oscar Beijbom. nuscenes: A multimodal             ready for autonomous driving? the kitti vision benchmark
+     dataset for autonomous driving. In CVPR, 2020. 1, 13                  suite. In CVPR, 2012. 1
+ [5] Anh-Quan Cao and Raoul de Charette. Monoscene: Monoc-
+                                                                      [19] Vitor Guizilini, Rares Ambrus, Sudeep Pillai, Allan Raventos,
+     ular 3d semantic scene completion. In CVPR, 2022. 1, 2, 5,
+                                                                           and Adrien Gaidon. 3d packing for self-supervised monocular
+     6
+                                                                           depth estimation. In CVPR, 2020. 5
+ [6] Anh-Quan Cao and Raoul de Charette. Scenerf: Self-
+                                                                      [20] Mariam Hassan, Sebastian Stapf, Ahmad Rahimi, Pedro M. B.
+     supervised monocular 3d scene reconstruction with radiance
+                                                                           Rezende, Yasaman Haghighi, David Brüggemann, Isinsu
+     fields. In ICCV, 2023. 1, 2, 6, 13
+                                                                           Katircioglu, Lin Zhang, Xiaoran Chen, Suman Saha, Marco
+ [7] Anh-Quan Cao, Angela Dai, and Raoul de Charette. Pasco:
+                                                                           Cannici, Elie Aljalbout, Botao Ye, Xi Wang, Aram Davtyan,
+     Urban 3d panoptic scene completion with uncertainty aware-
+                                                                           Mathieu Salzmann, Davide Scaramuzza, Marc Pollefeys,
+     ness. In CVPR, 2024. 2
+                                                                           Paolo Favaro, and Alexandre Alahi. Gem: A generaliz-
+ [8] Nicolas Carion, Laura Gustafson, Yuan-Ting Hu, Shoub-                 able ego-vision multimodal world model for fine-grained
+     hik Debnath, Ronghang Hu, Didac Suris, Chaitanya Ryali,               ego-motion, object dynamics, and scene composition control.
+     Kalyan Vasudev Alwala, Haitham Khedr, Andrew Huang,                   In CVPR, 2025. 15
+     Jie Lei, Tengyu Ma, Baishan Guo, Arpit Kalla, Markus
+                                                                      [21] Adrian Hayler, Felix Wimbauer, Dominik Muhle, Christian
+     Marks, Joseph Greer, Meng Wang, Peize Sun, Roman Rä-
+                                                                           Rupprecht, and Daniel Cremers. S4c: Self-supervised se-
+     dle, Triantafyllos Afouras, Effrosyni Mavroudi, Katherine
+                                                                           mantic scene completion with neural fields. In 3DV, 2024.
+     Xu, Tsung-Han Wu, Yu Zhou, Liliane Momeni, Rishi Hazra,
+                                                                           2
+     Shuangrui Ding, Sagar Vaze, Francois Porcher, Feng Li,
+     Siyuan Li, Aishwarya Kamath, Ho Kei Cheng, Piotr Dollár,         [22] Mu Hu, Wei Yin, Chi Zhang, Zhipeng Cai, Xiaoxiao Long,
+     Nikhila Ravi, Kate Saenko, Pengchuan Zhang, and Christoph             Hao Chen, Kaixuan Wang, Gang Yu, Chunhua Shen, and
+     Feichtenhofer. Sam 3: Segment anything with concepts. In              Shaojie Shen. Metric3d v2: A versatile monocular geomet-
+     ICLR, 2026. 8                                                         ric foundation model for zero-shot metric depth and surface
+                                                                           normal estimation. IEEE TPAMI, 2024. 5, 6, 7, 13
+ [9] Loick Chambon, Eloi Zablocki, Alexandre Boulch, Mick-
+     ael Chen, and Matthieu Cord. Gaussrender: Learning 3d            [23] Yuanhui Huang, Wenzhao Zheng, Yunpeng Zhang, Jie Zhou,
+     occupancy with gaussian rendering. In CVPR, 2025. 2                   and Jiwen Lu. Tri-perspective view for vision-based 3d se-
+[10] Angel X Chang, Thomas Funkhouser, Leonidas Guibas, Pat                mantic occupancy prediction. In CVPR, 2023. 1, 2
+     Hanrahan, Qixing Huang, Zimo Li, Silvio Savarese, Manolis        [24] Yuanhui Huang, Wenzhao Zheng, Borui Zhang, Jie Zhou,
+     Savva, Shuran Song, Hao Su, et al. Shapenet: An information-          and Jiwen Lu. Selfocc: Self-supervised vision-based 3d
+     rich 3d model repository. arXiv, 2015. 1                              occupancy prediction. In CVPR, 2024. 1, 2, 5, 6, 7, 13
+[11] Dubing Chen, Jin Fang, Wencheng Han, Xinjing Cheng,              [25] Yuanhui Huang, Wenzhao Zheng, Yunpeng Zhang, Jie Zhou,
+     Junbo Yin, Chenzhong Xu, Fahad Shahbaz Khan, and Jian-                and Jiwen Lu. Gaussianformer: Scene as gaussians for vision-
+     bing Shen. Alocc: adaptive lifting-based 3d semantic occu-            based 3d semantic occupancy prediction. In ECCV, 2024.
+     pancy and cost volume-based flow prediction. In ICCV, 2025.           2
+     14, 15                                                           [26] Wonbong Jang, Philippe Weinzaepfel, Vincent Leroy, Lour-
+[12] Christopher Choy, JunYoung Gwak, and Silvio Savarese. 4d              des Agapito, and Jerome Revaud. Pow3r: Empowering un-
+     spatio-temporal convnets: Minkowski convolutional neural              constrained 3d reconstruction with camera and scene priors.
+     networks. In CVPR, 2019. 1                                            In CVPR, 2025. 2
+[27] Aleksandar Jevtić, Christoph Reich, Felix Wimbauer, Oliver      [42] Jiageng Mao, Minzhe Niu, Chenhan Jiang, Hanxue Liang,
+     Hahn, Christian Rupprecht, Stefan Roth, and Daniel Cre-               Jingheng Chen, Xiaodan Liang, Yamin Li, Chaoqiang Ye, Wei
+     mers. Feed-forward scenedino for unsupervised semantic                Zhang, Zhenguo Li, et al. One million scenes for autonomous
+     scene completion. In ECCV, 2025. 1, 2                                 driving: Once dataset. In NeurIPS, 2021. 5
+[28] Haoyi Jiang, Liu Liu, Tianheng Cheng, Xinjie Wang, Tian-         [43] R. Marcuzzi, L. Nunes, E.A. Marks, L. Wiesmann, T. Läbe,
+     wei Lin, Zhizhong Su, Wenyu Liu, and Xinggang Wang.                   J. Behley, and C. Stachniss. SfmOcc: Vision-Based 3D Se-
+     Gausstr: Foundation model-aligned gaussian transformer for            mantic Occupancy Prediction in Urban Environments. RA-L,
+     self-supervised 3d spatial understanding. In CVPR, 2025. 1,           2025. 2
+     2, 7                                                             [44] Ben Mildenhall, Pratul P. Srinivasan, Matthew Tancik,
+[29] Lihan Jiang, Yucheng Mao, Linning Xu, Tao Lu, Kerui Ren,              Jonathan T. Barron, Ravi Ramamoorthi, and Ren Ng. Nerf:
+     Yichen Jin, Xudong Xu, Mulin Yu, Jiangmiao Pang, Feng                 representing scenes as neural radiance fields for view synthe-
+     Zhao, Dahua Lin, and Bo Dai. Anysplat: Feed-forward 3d                sis. Commun. ACM, 2021. 1
+     gaussian splatting from unconstrained views. ACM TOG,            [45] Aljoša Ošep, Tim Meinhardt, Francesco Ferroni, Neehar Peri,
+     2025. 2, 5, 6, 7, 14                                                  Deva Ramanan, and Laura Leal-Taixé. Better call sal: To-
+[30] Bernhard Kerbl, Georgios Kopanas, Thomas Leimkühler, and              wards learning to segment anything in lidar. In ECCV, 2024.
+     George Drettakis. 3d gaussian splatting for real-time radiance        6
+     field rendering. ACM TOG, 2023. 1, 5                             [46] Charles R Qi, Hao Su, Kaichun Mo, and Leonidas J Guibas.
+[31] Vincent Leroy, Yohann Cabon, and Jerome Revaud. Ground-               Pointnet: Deep learning on point sets for 3d classification and
+     ing image matching in 3d with mast3r. In ECCV, 2024. 2                segmentation. In CVPR, 2017. 1
+[32] Bohan Li, Yasheng Sun, Xin Jin, Wenjun Zeng, Zheng Zhu,          [47] Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, Ronghang
+     Xiaoefeng Wang, Yunpeng Zhang, James Okae, Hang Xiao,                 Hu, Chaitanya Ryali, Tengyu Ma, Haitham Khedr, Roman
+     and Dalong Du. Stereoscene: Bev-assisted stereo matching              Rädle, Chloe Rolland, Laura Gustafson, Eric Mintun, Junting
+     empowers 3d semantic scene completion. In IJCAI, 2024. 1              Pan, Kalyan Vasudev Alwala, Nicolas Carion, Chao-Yuan
+[33] Samuel Li, Pujith Kachana, Prajwal Chidananda, Saurabh                Wu, Ross Girshick, Piotr Dollár, and Christoph Feichtenhofer.
+     Nair, Yasutaka Furukawa, and Matthew Brown. Rig3r: Rig-               Sam 2: Segment anything in images and videos. In ICLR,
+     aware conditioning for learned 3d reconstruction. In NeurIPS,         2025. 3, 7
+     2025. 2                                                          [48] Tianhe Ren, Shilong Liu, Ailing Zeng, Jing Lin, Kunchang
+[34] Yiming Li, Zhiding Yu, Christopher Choy, Chaowei Xiao,                Li, He Cao, Jiayu Chen, Xinyu Huang, Yukang Chen, Feng
+     Jose M Alvarez, Sanja Fidler, Chen Feng, and Anima Anand-             Yan, et al. Grounded sam: Assembling open-world models
+     kumar. Voxformer: Sparse voxel transformer for camera-                for diverse visual tasks. In arXiv, 2024. 4, 7
+     based 3d semantic scene completion. In CVPR, 2023. 1,            [49] Luis Roldão, Raoul de Charette, and Anne Verroust-Blondet.
+     2                                                                     Lmscnet: Lightweight multiscale 3d semantic completion. In
+[35] Yiming Li, Sihang Li, Xinhao Liu, Moonjun Gong, Kenan Li,             3DV, 2020. 2
+     Nuo Chen, Zijun Wang, Zhiheng Li, Tao Jiang, Fisher Yu, Yue      [50] Nermin Samet, Gilles Puy, and Renaud Marlet. Losc: Lidar
+     Wang, Hang Zhao, Zhiding Yu, and Chen Feng. Sscbench:                 open-voc segmentation consolidator. In 3DV, 2026. 6
+     A large-scale 3d semantic scene completion benchmark for         [51] Yiang Shi, Tianheng Cheng, Qian Zhang, Wenyu Liu, and
+     autonomous driving. In IROS, 2024. 2                                  Xinggang Wang. Occupancy as set of points. In ECCV, 2024.
+[36] Haotong Lin, Sili Chen, Jun Hao Liew, Donny Y. Chen,                  2
+     Zhenyu Li, Guang Shi, Jiashi Feng, and Bingyi Kang. Depth        [52] Sophia Sirko-Galouchenko, Alexandre Boulch, Spyros Gi-
+     anything 3: Recovering the visual space from any views.               daris, Andrei Bursuc, Antonin Vobecky, Patrick Pérez, and
+     arXiv, 2025. 5, 6, 7, 8                                               Renaud Marlet. Occfeat: Self-supervised occupancy feature
+[37] Haisong Liu, Haiguang Wang, Yang Chen, Zetong Yang, Jia               prediction for pretraining bev segmentation networks. In
+     Zeng, Li Chen, and Limin Wang. Fully sparse 3d panoptic               CVPR, 2024. 2
+     occupancy prediction. In ECCV, 2024. 2                           [53] Shuran Song, Fisher Yu, Andy Zeng, Angel X Chang, Mano-
+[38] Shilong Liu, Zhaoyang Zeng, Tianhe Ren, Feng Li, Hao                  lis Savva, and Thomas Funkhouser. Semantic scene comple-
+     Zhang, Jie Yang, Qing Jiang, Chunyuan Li, Jianwei Yang,               tion from a single depth image. In CVPR, pages 1746–1754,
+     Hang Su, et al. Grounding dino: Marrying dino with grounded           2017. 2
+     pre-training for open-set object detection. In ECCV, 2024. 4     [54] Edgar Sucar, Zihang Lai, Eldar Insafutdinov, and Andrea
+[39] Ilya Loshchilov and Frank Hutter. Decoupled weight decay              Vedaldi. Dynamic point maps: A versatile representation for
+     regularization. In ICLR, 2019. 13                                     dynamic 3d reconstruction. In ICCV, 2025. 2
+[40] Junyi Ma, Xieyuanli Chen, Jiawei Huang, Jingyi Xu, Zhen          [55] Pei Sun, Henrik Kretzschmar, Xerxes Dotiwalla, Aurelien
+     Luo, Jintao Xu, Weihao Gu, Rui Ai, and Hesheng Wang.                  Chouard, Vijaysai Patnaik, Paul Tsui, James Guo, Yin Zhou,
+     Cam4docc: Benchmark for camera-only 4d occupancy fore-                Yuning Chai, Benjamin Caine, et al. Scalability in perception
+     casting in autonomous driving applications. In CVPR, 2024.            for autonomous driving: Waymo open dataset. In CVPR,
+     2                                                                     2020. 5
+[41] Qihang Ma, Xin Tan, Yanyun Qu, Lizhuang Ma, Zhizhong             [56] Stanislaw Szymanowicz, Chrisitian Rupprecht, and Andrea
+     Zhang, and Yuan Xie. Cotr: Compact occupancy transformer              Vedaldi. Splatter image: Ultra-fast single-view 3d reconstruc-
+     for vision-based 3d occupancy prediction. In CVPR, 2024. 2            tion. In CVPR, 2024. 6
+[57] Zachary Teed and Jia Deng. DROID-SLAM: Deep Visual              [74] Pengchuan Xiao, Zhenlei Shao, Steven Hao, Zishuo Zhang,
+     SLAM for Monocular, Stereo, and RGB-D Cameras. In                    Xiaolin Chai, Judy Jiao, Zesong Li, Jian Wu, Kai Sun, Kun
+     NeurIPS, 2021. 15                                                    Jiang, et al. Pandaset: Advanced sensor suite dataset for
+[58] Hugues Thomas, Charles R Qi, Jean-Emmanuel Deschaud,                 autonomous driving. In ITSC, 2021. 5
+     Beatriz Marcotegui, François Goulette, and Leonidas J           [75] Binjian Xie, Pengju Zhang, Hao Wei, and Yihong Wu. Hi-
+     Guibas. Kpconv: Flexible and deformable convolution for              gaussian: Hierarchical gaussians under normalized spherical
+     point clouds. In ICCV, 2019. 1                                       projection for single-view 3d reconstruction. In ICCV, 2025.
+[59] Xiaoyu Tian, Tao Jiang, Longfei Yun, Yucheng Mao, Huitong            2, 6
+     Yang, Yue Wang, Yilun Wang, and Hang Zhao. Occ3d:               [76] Yujie Xue, Huilong Pi, Jiapeng Zhang, Yunchuan Qin, Zhuo
+     A large-scale 3d occupancy prediction benchmark for au-              Tang, Kenli Li, and Ruihui Li. Sdformer: Vision-based 3d
+     tonomous driving. In NeurIPS, 2023. 2, 5, 13                         semantic scene completion via sam-assisted dual-channel
+[60] Alexander Veicht, Paul-Edouard Sarlin, Philipp Lindenberger,         voxel transformer. In ICCV, 2025. 1
+     and Marc Pollefeys. GeoCalib: Single-image Calibration
+                                                                     [77] Jianing Yang, Alexander Sax, Kevin J. Liang, Mikael Henaff,
+     with Geometric Optimization. In ECCV, 2024. 15
+                                                                          Hao Tang, Ang Cao, Joyce Chai, Franziska Meier, and Matt
+[61] Antonin Vobecky, Oriane Siméoni, David Hurych, Spyros
+                                                                          Feiszli. Fast3r: Towards 3d reconstruction of 1000+ images
+     Gidaris, Andrei Bursuc, Patrick Pérez, and Josef Sivic. Pop-
+                                                                          in one forward pass. In CVPR, 2025. 2
+     3d: Open-vocabulary 3d occupancy prediction from images.
+                                                                     [78] Lihe Yang, Bingyi Kang, Zilong Huang, Zhen Zhao, Xiao-
+     In NeurIPS, 2023. 14
+                                                                          gang Xu, Jiashi Feng, and Hengshuang Zhao. Depth anything
+[62] Hengyi Wang and Lourdes Agapito. 3d reconstruction with
+                                                                          v2. In NeurIPS, 2024. 15
+     spatial memory. In 3DV, 2025. 2
+[63] Jianyuan Wang, Minghao Chen, Nikita Karaev, Andrea              [79] Jiawei Yao, Chuming Li, Keqiang Sun, Yingjie Cai, Hao
+     Vedaldi, Christian Rupprecht, and David Novotny. Vggt:               Li, Wanli Ouyang, and Hongsheng Li. Ndc-scene: Boost
+     Visual geometry grounded transformer. In CVPR, 2025. 2, 5,           monocular 3d semantic scene completion in normalized de-
+     6, 7, 15                                                             vice coordinates space. In ICCV, 2023. 1, 2
+[64] Letian Wang, Seung Wook Kim, Jiawei Yang, Cunjun Yu,            [80] Baijun Ye, Minghui Qin, Saining Zhang, Moonjun Gong,
+     Boris Ivanovic, Steven L. Waslander, Yue Wang, Sanja Fidler,         Shaoting Zhu, Hao Zhao, and Hang Zhao. Gs-occ3d: Scaling
+     Marco Pavone, and Peter Karkus. Distillnerf: Perceiving 3d           vision-only occupancy reconstruction with gaussian splatting.
+     scenes from single-glance images by distilling neural fields         In ICCV, 2025. 2
+     and foundation model features. In NeurIPS, 2024. 2, 7           [81] Zhangchen Ye, Tao Jiang, Chenfeng Xu, Yiming Li, and
+[65] Qianqian Wang, Yifei Zhang, Aleksander Holynski, Alexei A            Hang Zhao. Cvt-occ: Cost volume temporal fusion for 3d
+     Efros, and Angjoo Kanazawa. Continuous 3d perception                 occupancy prediction. In ECCV, 2024. 14, 15
+     model with persistent state. In CVPR, 2025. 2, 5, 6, 7          [82] Zhu Yu, Runmin Zhang, Jiacheng Ying, Junchen Yu, Xiaohai
+[66] Shuzhe Wang, Vincent Leroy, Yohann Cabon, Boris                      Hu, Lun Luo, Si-Yuan Cao, and Hui-liang Shen. Context
+     Chidlovskii, and Jerome Revaud. Dust3r: Geometric 3d                 and geometry aware voxel transformer for semantic scene
+     vision made easy. In CVPR, 2024. 2                                   completion. In NeurIPS, 2024. 1
+[67] Yu Wang and Chao Tong. H2gformer: Horizontal-to-global          [83] Chubin Zhang, Juncheng Yan, Yi Wei, Jiaxin Li, Li Liu, Yan-
+     voxel transformer for 3d semantic scene completion. In AAAI,         song Tang, Yueqi Duan, and Jiwen Lu. Occnerf: Advancing
+     2024. 1                                                              3d occupancy prediction in lidar-free environments. IEEE
+[68] Zehan Wang, Siyu Chen, Lihe Yang, Jialei Wang, Ziang                 TIP, 2025. 2, 6, 7
+     Zhang, Hengshuang Zhao, and Zhou Zhao. Depth anything
+                                                                     [84] Junyi Zhang, Charles Herrmann, Junhwa Hur, Varun Jampani,
+     with any prior. In arXiv, 2025. 14
+                                                                          Trevor Darrell, Forrester Cole, Deqing Sun, and Ming-Hsuan
+[69] Yi Wei, Linqing Zhao, Wenzhao Zheng, Zheng Zhu, Jie Zhou,
+                                                                          Yang. Monst3r: A simple approach for estimating geometry
+     and Jiwen Lu. Surroundocc: Multi-camera 3d occupancy
+                                                                          in the presence of motion. In ICLR, 2025. 2
+     prediction for autonomous driving. In ICCV, 2023. 1
+                                                                     [85] Yunpeng Zhang, Zheng Zhu, and Dalong Du. Occformer:
+[70] Felix Wimbauer, Nan Yang, Christian Rupprecht, and Daniel
+                                                                          Dual-path transformer for vision-based 3d semantic occu-
+     Cremers. Behind the scenes: Density fields for single view
+                                                                          pancy prediction. In ICCV, 2023. 2
+     reconstruction. In CVPR, 2023. 1, 2
+[71] Felix Wimbauer, Weirong Chen, Dominik Muhle, Christian          [86] Jilai Zheng, Pin Tang, Zhongdao Wang, Guoqing Wang, Xi-
+     Rupprecht, and Daniel Cremers. Anycam: Learning to re-               angxuan Ren, Bailan Feng, and Chao Ma. Veon: Vocabulary-
+     cover camera poses and intrinsics from casual videos. In             enhanced occupancy prediction. In ECCV, 2024. 14
+     CVPR, 2025. 2                                                   [87] Xiaoyu Zhou, Jingqi Wang, Yongtao Wang, Yufei Wei, Nan
+[72] Xiaoyang Wu, Li Jiang, Peng-Shuai Wang, Zhijian Liu, Xihui           Dong, and Ming-Hsuan Yang. Autoocc: Automatic open-
+     Liu, Yu Qiao, Wanli Ouyang, Tong He, and Hengshuang Zhao.            ended semantic occupancy annotation via vision-language
+     Point transformer v3: Simpler faster stronger. In CVPR, 2024.        guided gaussian splatting. In ICCV, 2025. 2
+     1                                                               [88] Sicheng Zuo, Wenzhao Zheng, Xiaoyong Han, Longchao
+[73] Zhaoyang Xia, Youquan Liu, Xin Li, Xinge Zhu, Yuexin Ma,             Yang, Yong Pan, and Jiwen Lu. Quadricformer: Scene as
+     Yikang Li, Yuenan Hou, and Yu Qiao. Scpnet: Semantic                 superquadrics for 3d semantic occupancy prediction. NeurIPS,
+     scene completion on point cloud. In CVPR, 2023. 2                    2025. 2
+[89] Lojze Zust, Yohann Cabon, Juliette Marrie, Leonid Ants-
+     feld, Boris Chidlovskii, Jerome Revaud, and Gabriela Csurka.
+     Panst3r: Multi-view consistent panoptic segmentation. In
+     ICCV, 2025. 2
+                                                                                                                                                                   Fixed
+                             Semantic KITTI sequence Occ3D-NuScenes surround-view                                                                                  Ratio
+                                                                                                                                                                   Fixed
+Method   Sem. feat. Params                                                                                                                                          Rig
+                                                                                                                                                   Extr.   Intr.
+                                                                                                                                                                     GT
+                                                                                                                                                                   LiDAR
+                              Res.   mIoU mIoUsc      Res.   mIoU     mIoUsc                                                                                        Sem.
+                                                                                                                                                                   Adapt.
+                                                                                                                        Method                                     GT
+                                                                                                                                                                   Occ.                               IoU mIoU
+OccAny Distilled    623M     512x160 7.28    13.53   512x288 6.66      10.32
+OccAny+ Distilled   651M     512x160 6.48    13.30   512x288 7.20      11.50                                            SimpleOcc                  Req.    Req.    Req.   Req.   Req.   Req.   –      33.92 7.05
+                                                                                                                        DistillNeRF                Req.    Req.    Req.   Req.   Req.   –      –      29.11 8.93
+OccAny Pretrained 864M       512x160 7.67    13.75   512x288 7.42      10.78
+
+
+
+                                                                                         Occ3D-NuScenes (ext. Tab. 3)
+                                                                                                                        SelfOcc                    Req.    Req.    Req.   Req.   –      Req.   –      45.01 9.30
+OccAny+ Pretrained 1.08B     512x160 8.03    13.17   512x288 9.45      12.22
+                                                                                                                        POP-3D                     Req.    Req.    Req.   Req.   Req.   Req.   –      28.17 9.31
+                                                                                                                        OccNeRF                    Req.    Req.    Req.   Req.   –      Req.   –      39.20 9.53
+Table 7. Using pretrained segmentation features to boost seman-                                                         GaussianOcc                –       Req.    Req.   Req.   –      Req.   –      51.22 9.94
+                                                                                                                        VEON                       Req.    Req.    Req.   Req.   Req.   Req.   Req.   57.92 12.38
+tic performance. OccAny+ is the variant using DA3 and SAM3                                                              GaussTR                    Req.    Req.    Req.   Req.   –      Req.   –      45.19 12.27
+base models. Parameter counts reflect the forward path from the                                                         MUSt3R                 –       –           –      –      –      –      –      13.61   2.43
+input to the predicted pointmaps and segmentation features. Note                                                        CUT3R*                 –       –           –      –      –      –      –      19.21   3.06
+
+
+                                                                                    out-of-domain         in-domain
+that using "pretrained" semantic features incurs a higher parameter                                                     VGGT†                Rescale Rescale       –      –      –      –      –      20.42   4.39
+                                                                                                                        AnySplat*†           Rescale Rescale       –      –      –      –      –      20.78   4.44
+cost due to the use of pretrained encoder.                                                                              DA3                    –       –           –      –      –      –      –      19.65   4.55
+                                                                                                                        OccAny                 –       –           –      –      –      –      –      34.10   6.62
+                                                                                                                        OccAny+ (Pretrained) –         –           –      –      –      –      –      33.49   9.45
+                                                                                    *: use TTVA † : scaled with Metric3Dv2 [22].
+A. Additional Details                                                               Req.: required in-domain data/priors. Rescale: metric scaling needed
+
+A.1. Datasets                                                                       Table 8. Detailed surround-view results. OccAny+ is the variant
+Occ3D-NuScenes was built upon nuScenes [4]. It contains                             using DA3 and SAM3 base models.
+1, 000 20-sec sequences captured by one LiDAR and six
+surrounding cameras. The dataset provides 3D occupancy
+annotations of 18 semantic classes, with 0.4 m voxels cover-                        Rendering stages required approximately 40 and 30 training
+ing 80 × 80 × 6.4 m areas at the resolution of 200 × 200 × 16                       hours, respectively.
+voxels. Evaluation is done on the official val split [59] of
+150 sequences.                                                                      A.3. OccAny+ using DA3 and SAM3
+    SemanticKITTI, based on KITTI [1], consists of 22 se-
+quences. Each sequence is annotated at the resolution of                            For the 3D Reconstruction phase, we substitute the recon-
+256 × 256 × 32 with 0.2 m voxels and 21 semantic classes                            struction encoder E and decoder D from MUSt3R with DA3
+(19 semantics, 1 free, 1 unknown). In our experiments, we                           backbone, fine-tuning the final eight transformer layers and
+only use images from the cam2 camera. Following [6, 24],                            the dual DPT head. For novel view rendering, we utilize the
+we evaluate on the val set, i.e. sequence 8.                                        same projection and tokenization layers but replace both the
+                                                                                    rendering encoder Ee and decoder D   e with DA3 backbone.
+A.2. Training                                                                          To leverage the strong initialization of the pretrained DA3
+The 3D Reconstruction stage (cf . Sec. 3.1) is trained in two                       model, we introduce a self-distillation branch that dupli-
+consecutive steps:                                                                  cates the last eight transformer layers. These duplicated
+• Sequence-only training. We only use mono-view se-                                 layers serve as a "teacher", supervising the eight trainable
+   quences from all cameras across the five datasets. Training                      transformer layers via a scale-invariant loss, matching the
+   samples are drawn from frames within the same mono-                              scale-invariant output of the pretrained DA3.
+   view sequences.                                                                     In the Novel View Rendering phase, DA3 is initialized
+• Mixed training. This step continues Sequence-only train-                          with the weights from the reconstruction phase. We train
+   ing while mixing surround-view data with sequential data                         the first eight transformer layers while freezing the rest. Be-
+   (from the previous step) at a 1 : 1 ratio. For surround-view                     cause DA3 lacks a memory mechanism, we tokenize the
+   data, we use frames from different cameras captured at the                       reconstruction outputs (pointmap, confidence, RGB, and
+   same timestep.                                                                   segmentation features) from all reconstructed views using
+    The Novel-View Rendering stage (cf . Sec. 3.2) is trained                       the same tokenizer; these are passed alongside the novel-
+exclusively on sequential data. Empirically, we observed no                         view tokens {Xj }N    rnd
+                                                                                                        j=1 . To facilitate cross-view information
+gains when incorporating surround-view data in this stage.                          exchange, we modify the attention mechanism to alternate
+    Each stage is trained for 100 epochs using the AdamW                            between global and local attention starting from the first
+optimizer [39] with a learning rate of 7 × 10−5 . We uti-                           layer, rather than the eighth layer as in the original DA3.
+lize a cosine scheduler with a minimum learning rate of                                Regarding Segmentation Forcing, we replaced the SAM2
+1 × 10−6 and a 3-epoch warmup. The training set consists of                         encoder with a SAM3 encoder. Our findings indicate that
+50, 000 samples (sequences or sets of surrounding images),                          performance improves significantly when the linear head is
+with 10, 000 drawn from each dataset. Experiments are con-                          replaced with a DPTHead, particularly when trained using
+ducted on 16 NVIDIA A100 40GB GPUs with an effective                                a 10× higher learning rate. In all experiments, we use the
+batch size of 64. The 3D Reconstruction and Novel-View                              DA3-LARGE variant.
+B. Supplementary Studies                                          dataset directly on a different target dataset. We evaluate
+                                                                  two settings:
+We present here the supplementary studies not presented in
+                                                                  • Occ3D-Waymo→ Occ3D-NuScenes (surround-view →
+the main text due to the lack of space.
+                                                                     surround-view).
+B.1. Boosting semantic performance.                               • Occ3D-NuScenes/Occ3D-Waymo→                SemanticKITTI
+                                                                     (surround-view→ monocular).
+While the unified OccAny model conveniently uses distilled        As shown in Table 10, despite careful alignment of sensor
+segmentation features, it can also be combined with the           configurations, inference areas, and voxel resolutions, these
+original features from segmentation foundation models at          supervised methods exhibit limited generalization capabil-
+inference. Although this introduces additional overhead, it       ities compared to OccAny. Notably, OccAny’s inference
+enables the use of higher-resolution segmentation features        is straightforward and does not require any prior knowl-
+and improves semantic performance, as shown in Tab. 7.            edge of the sensor configurations (number of cameras, in-
+                                                                  trinsics/extrinsics and camera poses), adapting effortlessly
+B.2. More surround-view results
+                                                                  to any inference areas and any voxel resolutions.
+Tab. 8 details results and method constraints in the              Occ3D-Waymo→Occ3D-NuScenes.                  In this setting,
+surround-view setting, further including POP-3D [61], Gaus-       we evaluate CVT-Occ [81] using weights trained on
+sianOcc [15], and VEON [86]. Existing in-domain ap-               Occ3D-Waymo to perform inference on Occ3D-NuScenes.
+proaches, including self-supervised ones, rely heavily on         While the voxel resolutions and voxel sizes are consistent
+domain-specific priors, and VEON further depends on bi-           between these datasets, significant differences remain in sen-
+nary occupancy ground truth for training. In contrast, Oc-        sor configurations. To enable inference, we align the sensor
+cAny promotes a paradigm shift toward generalized and             setups by mapping the five Occ3D-Waymo cameras to the
+unconstrained occupancy prediction, enabling deployment           six Occ3D-NuScenes cameras. Specifically, we map the
+of a unified model across out-of-domain and heterogeneous         Occ3D-Waymo Front, Front-Right, and Front-Left to their
+sensor setups. Beyond being unconstrained, OccAny can             Occ3D-NuScenes counterparts, while the Occ3D-Waymo
+benefit from continual advances in foundation models, and         Side-Left is mapped to both Back and Back-Left, and Side-
+is therefore expected to progressively narrow the remaining       Right to Back-Right. Regarding image resolution, we fol-
+performance gap.                                                  low the official implementation to scale Occ3D-NuScenes
+    As preliminary evidence, upgrading MUSt3R to DA3              input images to the Occ3D-Waymo training resolution of
+and replacing SAM2 with the more recent SAM3 yields               960 × 640. We also report inference performance at
+an mIoU improvement of approximately 3 points, reaching           1600 × 900, which yields slightly better results. However,
+performance comparable to recent self-supervised methods          as detailed in Table 10, even with these manual adaptations,
+such as GaussianOcc [15].                                         the model struggles to generalize to the new domain, achiev-
+                                                                  ing a peak IoU of only 17.56%, significantly lower than the
+B.3. Novel-View Rendering vs. Depth Completion                    34.15% achieved by our method.
+In this experiment, we compare the effectiveness of our           Occ3D-NuScenes/Occ3D-Waymo→SemanticKITTI.
+Novel-View Rendering stage (cf . Sec. 3.2) with a baseline        Regarding the transfer from surround-view to monocular,
+that performs depth completion on the projected pointmaps         we evaluate two SOTA 3D supervised methods: CVT-
+of the novel views. To this end, we replace Novel-View Ren-       Occ [81] and ALOcc [11]. We use checkpoints trained
+dering by using Prior Depth Anything [68], which takes as         on Occ3D-NuScenes (for both ALOcc and CVT-Occ) and
+input the sparse projected pointmaps and the rendered RGB         Occ3D-Waymo (for CVT-Occ) to perform inference on
+images produced by the state-of-the-art novel-view synthesis      SemanticKITTI. This scenario presents a significantly
+method AnySplat [29]. The Prior Depth Anything model out-         greater challenge than the previous setting: in addition to
+puts dense, completed depth maps for the novel views. We          domain shifts and sensor discrepancies (using only the
+name this baseline OccAnydepth completion and present compar-     source front camera to align with the target setup), there are
+ison results in Tab. 9. Both models start from the first-stage-   substantial divergences in voxel grid extents and resolutions.
+only OccAny and both adopt the TTVA strategy. OccAny                  For CVT-Occ [81], we use two provided models, one
+significantly outperforms the OccAnydepth completion baseline,    trained on Occ3D-NuScenes (1600 × 900) and another
+validating the effectiveness of our second stage.                 trained on Occ3D-Waymo (960 × 640). We evaluate the
+                                                                  Occ3D-NuScenes-trained model on SemanticKITTI at full
+B.4. Generalization of State-of-the-art (SOTA) 3D                 image resolution (1220 × 370), as it is closely aligned
+      Supervised Occupancy Models                                 with the training resolution. For the Occ3D-Waymo-trained
+We assess the generalization capability of SOTA 3D fully-         model, we conduct evaluations at both the full resolution
+supervised models by evaluating models trained on a source        and a resized resolution of 960 × 540, which preserves the
+                                          Semantic KITTI                                                 Occ3D-NuScenes
+   Method
+                                          sequence            monocular                                  sequence               surround-view
+                           Res.                                                        Res.
+                                     Prec. Rec.      IoU   Prec. Rec.    IoU                      Prec. Rec.         IoU     Prec. Rec.        IoU
+   OccAnydepth completion 512 × 160 24.59 44.55 18.82 21.59 37.55 15.89 512 × 288 29.80, 36.09 19.51 30.57 39.32 20.77
+   OccAny                 512 × 160 36.79 46.79 25.91 45.64 33.66 24.03 512 × 288 36.09 40.39 23.55 45.04 58.54 34.15
+
+Table 9. Novel-View Rendering vs. Depth Completion. Occupancy prediction results on SemanticKITTI and Occ3D-NuScenes show the
+effectiveness of Novel-View Rendering.
+
+                                                                    Occ3D-NuScenes surround-view                   SemanticKITTI monocular
+Label Method                                               Venue
+                                                                        Res.         Prec. Rec.         IoU          Res.        Prec. Rec.          IoU
+Occ   CVT-Occ [81] (Trained on Occ3D-Waymo)    ECCV’24 1600 × 900 35.38 25.86 17.56 1220 × 370 8.97 34.92 7.69
+      CVT-Occ [81] (Trained on Occ3D-Waymo)    ECCV’24 960 × 540 29.15 28.33 16.78 960 × 292 8.92 36.84 7.73
+      CVT-Occ [81] (Trained on Occ3D-NuScenes) ECCV’24 in-domain    –     –     –   1220 × 370 11.73 59.97 9.43
+      ALOcc [11] (Trained on Occ3D-NuScenes)   ICCV’25 in-domain    –     –     –    704 × 256 16.34 53.06 14.28
+LiDAR OccAny                                      –     512 × 288 45.04 58.54 34.15 512 × 160 45.64 33.66 24.03
+
+Table 10. Generalization results of fully-supervised methods. Occ label is denser through temporal accumulation of LiDAR point-clouds
+and subsequent post-processing, whereas the LiDAR label remains sparser at each timestep. OccAny works out of the box in any evaluation
+settings with different inference areas, voxel resolutions and sensor configurations. In contrast, other methods require manual code
+modifications to align testing and training conditions. Beyond being more versatile, OccAny clearly demonstrates superior generalization.
+
+
+SemanticKITTI aspect ratio while approximating the source                Method                                                           ADE (m)
+training resolution.
+                                                                         GeoCalib [60] + DroidSLAM [57] + DA2 [78]                        1.63
+   For ALOcc [11], only the model trained on                             DA3 large + DA3 metric large                                     2.44
+Occ3D-NuScenes is available. Since ALOcc encodes                         OccAny+                                                          1.86
+the stereo cost volume’s frustum grid within its parameters,
+the network is constrained to a fixed input resolution                              Table 11. Ego Vehicle Trajectory Prediction.
+of 704 × 256. Consequently, we evaluate ALOcc on
+SemanticKITTI at this exact resolution, adhering to the                 #Aug. Frames 1      2     4     8     10    20    50    100    200
+                                                                        Time (s)    0.052 0.057 0.085 0.172 0.227 0.542 1.406 2.786 5.572
+official implementation by using 16 history frames and pairs            Mem. (GB)   1.175 1.920 3.422 6.471 8.005 9.936 14.314 17.013 22.418
+of consecutive timesteps as stereo input.
+                                                                        Table 12. NVR inference complexity, measured on one A100
+   The results in Table 10 highlight a significant drop in              GPU.
+performance when these models are inferred on the unseen
+SemanticKITTI dataset. CVT-Occ and ALOcc achieve IoUs
+                                                                         Method     Train. GPUs Train. time Recon. time (ms) Render time (ms) Params (M)
+of only 9.43% and 14.28%, respectively, whereas our pro-                 CUT3R        8×A100     ≈30 days        240.0           259.8            793.3
+posed method demonstrates superior robustness with an IoU                VGGT        64×A100     >9 days         222.2             –             1157.9
+                                                                         AnySplat    16×A800     ≈2 days         251.7           17.2            1190.7
+of 24.03%.                                                               OccAny      16×A100     ≈1.5 days        93.8           123.2            651.1
+
+
+                                                                        Table 13. Model size and speed. Train times are from the original
+                                                                        papers. Inference times are measured in the surround setting with 6
+B.5. Ego Vehicle Trajectory Prediction                                  input views and 6 render views.
+
+We assess the quality of ego-trajectory prediction using Oc-
+cAny on the nuScenes validation set, following the evalu-               B.6. NVR complexity.
+ation protocol of [16, 20]. OccAny+ outperforms the base
+DA3-LARGE model in terms of Average Displacement Error                  We report in Tab. 12 the memory consumption and run-
+(ADE), demonstrating clear advantages in urban scenes. Fur-             ning time of NVR inference using one A100 GPU in the
+thermore, it approaches the accuracy of optimization-based              surround-view setting. Similar to VGGT (cf . Tab. 9 in [63]),
+RGB-D SLAM methods while remaining fully feed-forward                   both memory & time scale much slower w.r.t. number of
+and significantly simpler.                                              augmentation frames.
+B.7. Model sizes and speeds
+We are report the model sizes and speeds of Oc-
+cAny and baselines in Tab. 13.           OccAny has the
+fewest parameters (∼651M) vs. CUT3R (∼793M) and
+VGGT/AnySplat (∼1.2B), and is the most runtime efficient
+in training/inference. OccAny’s rendering is about 2× faster
+than CUT3R, while AnySplat’s is the fastest thanks to 3DGS.
+
+C. Qualitative Examples
+We        show        additional       qualitative   results
+in Fig. 9, Fig. 10, Fig. 11, Fig. 12, and Fig. 13.
+                 Input                   MUSt3R                         VGGT†                         CUT3R*                        AnySplat*†                 OccAny (ours)                          GT
+
+
+
+
+ Sequence
+
+
+
+
+        ■bicycle ■car ■motorcycle ■truck ■other vehicle ■person, pedestrian ■bicyclist ■motorcyclist ■road ■parking ■sidewalk ■other ground ■building, manmade ■fence ■vegetation ■trunk ■terrain ■pole ■traffic sign
+
+                                                                                  ■barrier ■bus ■construction vehicle ■traffic cone ■trailer
+
+
+Figure 9. Occupancy predictions of OccAny and baselines on sequential data. We visualize here predicted voxels. For qualitative analysis,
+we overlay the semantic ground-truth colors on predicted voxels to better highlight class-wise gains. False positive voxels are painted in gray
+without any overlayed color. Compared to baselines, our occupancy predictions are denser and more accurate.
+                Input   MUSt3R          VGGT†             CUT3R*           AnySplat*†      OccAny (ours)          GT
+
+
+
+
+Surround-view
+
+
+
+
+Figure 10. Occupancy predictions of OccAny and baselines on surround-view data. Voxel colorization follows Fig. 9. Compared to
+baselines, our occupancy predictions are denser and more accurate.
+           Input   w/o forcing       w/ forcing       GT                       Input   w/o NVR         w/ NVR             GT
+
+
+
+
+Sequence                                                            Sequence
+
+
+
+
+                       (a) Segmentation Forcing                                         (b) Novel-View Rendering
+
+Figure 11. Qualitative ablation on Semantic KITTI shows the gains from Segmentation Forcing and Novel-View Rendering. Voxel
+colorization follows Fig. 9. The two proposed strategies significantly improve the density and the accuracy of occupancy predictions.
+                Input   w/o forcing       w/ forcing   GT                           Input   w/o NVR         w/ NVR        GT
+
+
+
+
+Surround-view                                                       Surround-view
+
+
+
+
+                            (a) Segmentation Forcing                                         (b) Novel-View Rendering
+
+Figure 12. Qualitative ablation on Occ3D-NuScenes shows the gains from Segmentation Forcing and Novel-View Rendering. Voxel
+colorization follows Fig. 9. The two proposed strategies significantly improve the density and the accuracy of occupancy predictions.
+                               RGB                     low                     med                    high
+
+
+
+
+Figure 13. PCA visualization of predicted feature maps. Low-resolution features capture high-level semantics (e.g., separating cars,
+buildings, and roads), while high-resolution features capture low-level details such as boundaries and textures. Features remain consistent
+across different views.
+
