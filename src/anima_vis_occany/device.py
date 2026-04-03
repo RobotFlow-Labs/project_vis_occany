@@ -12,18 +12,21 @@ def _detect_backend() -> str:
         return backend
 
     try:
+        import torch
+    except ImportError:
+        pass
+    else:
+        if torch.cuda.is_available():
+            return "cuda"
+
+    try:
         import mlx.core as mx  # noqa: F401
     except ImportError:
         pass
     else:
         return "mlx"
 
-    try:
-        import torch
-    except ImportError:
-        return "cpu"
-
-    return "cuda" if torch.cuda.is_available() else "cpu"
+    return "cpu"
 
 
 BACKEND = _detect_backend()

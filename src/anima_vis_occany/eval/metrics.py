@@ -122,9 +122,8 @@ def compute_all_metrics(
 
 def _safe_divide(numerator: Tensor, denominator: Tensor) -> Tensor:
     """Return 0 when denominator is 0 to avoid NaN."""
-    if denominator.item() == 0.0:
-        return torch.tensor(0.0, device=numerator.device)
-    return numerator / denominator
+    zero = torch.zeros_like(numerator)
+    return torch.where(denominator > 0, numerator / denominator.clamp(min=1e-8), zero)
 
 
 def _mean_or_zero(values: list[float]) -> float:

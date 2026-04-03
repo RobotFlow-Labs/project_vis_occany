@@ -41,9 +41,8 @@ def find_optimal_batch(
     dev = torch.device(f"cuda:{device}")
     _, total_mb = get_gpu_memory(device)
     target_mb = total_mb * target_util
-    print(
-        f"[BATCH] GPU {device}: {total_mb}MB total, target {target_mb:.0f}MB ({target_util * 100:.0f}%)"
-    )
+    pct = target_util * 100
+    print(f"[BATCH] GPU {device}: {total_mb}MB total, target {target_mb:.0f}MB ({pct:.0f}%)")
 
     model = ReconstructionStage().to(dev)
     model.eval()

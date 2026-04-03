@@ -33,14 +33,23 @@ def _default_registry(settings: VisOccAnySettings) -> dict[str, CheckpointSpec]:
     }
 
 
-CHECKPOINTS = _default_registry(load_settings())
+_CHECKPOINTS: dict[str, CheckpointSpec] | None = None
+
+
+def _get_registry(settings: VisOccAnySettings | None = None) -> dict[str, CheckpointSpec]:
+    global _CHECKPOINTS
+    if settings is not None:
+        return _default_registry(settings)
+    if _CHECKPOINTS is None:
+        _CHECKPOINTS = _default_registry(load_settings())
+    return _CHECKPOINTS
 
 
 def get_checkpoint_spec(
     checkpoint_id: str,
     settings: VisOccAnySettings | None = None,
 ) -> CheckpointSpec:
-    registry = _default_registry(settings) if settings is not None else CHECKPOINTS
+    registry = _get_registry(settings)
     try:
         return registry[checkpoint_id]
     except KeyError as exc:

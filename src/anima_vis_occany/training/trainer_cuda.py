@@ -91,7 +91,7 @@ class WarmupCosineScheduler:
             )
             scale = 0.5 * (1 + math.cos(math.pi * min(progress, 1.0)))
 
-        for pg, base_lr in zip(self.optimizer.param_groups, self.base_lrs, strict=False):
+        for pg, base_lr in zip(self.optimizer.param_groups, self.base_lrs, strict=True):
             pg["lr"] = max(self.min_lr, base_lr * scale)
 
     def state_dict(self) -> dict:
@@ -201,7 +201,7 @@ def compute_training_loss(
             rendering_output.teacher_features,
         )
 
-    losses["total"] = sum(losses.values())
+    losses["total"] = sum(losses.values(), torch.zeros(()))
     return losses
 
 

@@ -28,6 +28,7 @@ class NovelViewRenderingStage(nn.Module):
         self.sam_feature_dim = sam_feature_dim
         self.output_scale = output_scale
 
+        # Lazy: input dims depend on runtime (token features, memory channels from N frames)
         self.token_projection = nn.LazyLinear(hidden_dim)
         self.memory_projection = nn.LazyConv2d(hidden_dim, kernel_size=1)
         self.fusion = nn.Sequential(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import torch
-from torch.nn import functional as F
+from torch.nn import functional as F  # noqa: N812
 
 
 def _broadcast_confidence(confidence: torch.Tensor, reference: torch.Tensor) -> torch.Tensor:
@@ -22,7 +22,7 @@ def _masked_reduce(
     mask = (weights >= min_confidence).float()
     masked_weights = weights * mask
     denom = masked_weights.sum()
-    if float(denom) == 0.0:
+    if float(denom) < 1e-8:
         return loss_map.new_zeros(())
     return (loss_map * masked_weights).sum() / denom
 
@@ -69,7 +69,7 @@ def encoder_distillation_loss(
         )
 
     total = None
-    for student, teacher in zip(student_features, teacher_features, strict=False):
+    for student, teacher in zip(student_features, teacher_features, strict=True):
         student_tensor = student.float()
         teacher_tensor = teacher.float()
         if teacher_tensor.shape[-2:] != student_tensor.shape[-2:]:

@@ -52,10 +52,13 @@ class ReconstructionStage(nn.Module):
         poses = self.pose_head(encoder_features)
         memory = accumulate_scene_memory(decoder_tokens)
 
-        coarse_features = encoder_features
-        finer_features = torch.nn.functional.interpolate(
+        full_res_features = encoder_features
+        downsampled_features = torch.nn.functional.interpolate(
             encoder_features,
-            size=(max(encoder_features.shape[-2] // 2, 1), max(encoder_features.shape[-1] // 2, 1)),
+            size=(
+                max(encoder_features.shape[-2] // 2, 1),
+                max(encoder_features.shape[-1] // 2, 1),
+            ),
             mode="bilinear",
             align_corners=False,
         )
@@ -67,7 +70,7 @@ class ReconstructionStage(nn.Module):
             poses=poses,
             decoder_tokens=decoder_tokens,
             memory=memory,
-            encoder_features=(coarse_features, finer_features),
+            encoder_features=(full_res_features, downsampled_features),
         )
         output.validate()
         if output.sequence_length != batch:

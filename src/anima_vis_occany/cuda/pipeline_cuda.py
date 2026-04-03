@@ -10,7 +10,7 @@ import torch
 from anima_vis_occany.config import VisOccAnySettings, load_settings
 from anima_vis_occany.cuda.voxelizer_cuda import trilinear_voxelize_fused
 from anima_vis_occany.data.layout import OCC3D_NUSCENES_BENCHMARK, SEMANTIC_KITTI_BENCHMARK
-from anima_vis_occany.inference.checkpoints import get_checkpoint_spec, resolve_checkpoint_path
+from anima_vis_occany.inference.checkpoints import resolve_checkpoint_path
 from anima_vis_occany.inference.semantics import run_semantic_prompting
 from anima_vis_occany.inference.tokenizer import tokenize_novel_views
 from anima_vis_occany.inference.ttva import sample_ttva_views
@@ -68,7 +68,6 @@ class CUDAInferencePipeline:
         checkpoint_id: str | None = None,
     ) -> InferenceOutput:
         selected_checkpoint = checkpoint_id or self.settings.checkpoints.default_checkpoint_id
-        checkpoint_spec = get_checkpoint_spec(selected_checkpoint, settings=self.settings)
         checkpoint_path = resolve_checkpoint_path(selected_checkpoint, settings=self.settings)
 
         frames_gpu = frames.to(self.device, non_blocking=True)
@@ -105,7 +104,7 @@ class CUDAInferencePipeline:
             occupancy=occupancy,
             semantic_masks=semantic_masks,
             checkpoint_path=(
-                str(checkpoint_path) if checkpoint_path is not None else checkpoint_spec.local_path
+                str(checkpoint_path) if checkpoint_path is not None else None
             ),
         )
         output.validate()

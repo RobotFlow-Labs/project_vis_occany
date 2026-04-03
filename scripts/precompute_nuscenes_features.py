@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch.nn import functional as F
+from torch.nn import functional as F  # noqa: N812
 
 
 def load_dinov2_backbone(model_path: str, device: torch.device) -> torch.nn.Module:
