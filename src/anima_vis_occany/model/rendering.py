@@ -28,9 +28,8 @@ class NovelViewRenderingStage(nn.Module):
         self.sam_feature_dim = sam_feature_dim
         self.output_scale = output_scale
 
-        # Lazy: input dims depend on runtime (token features, memory channels from N frames)
         self.token_projection = nn.LazyLinear(hidden_dim)
-        self.memory_projection = nn.LazyConv2d(hidden_dim, kernel_size=1)
+        self._memory_proj_cache: nn.Conv2d | None = None
         self.fusion = nn.Sequential(
             nn.Conv2d(hidden_dim * 2, hidden_dim, kernel_size=1),
             nn.GELU(),
@@ -64,7 +63,13 @@ class NovelViewRenderingStage(nn.Module):
         if memory.ndim != 3:
             raise ValueError("memory must be [H', W', C_total]")
 
-        memory_features = self.memory_projection(memory.permute(2, 0, 1).unsqueeze(0))
+        mem_input = memory.permute(2, 0, 1).unsqueeze(0)
+        in_ch = mem_input.shape[1]
+        if self._memory_proj_cache is None or self._memory_proj_cache.in_channels != in_ch:
+            self._memory_proj_cache = nn.Conv2d(in_ch, self.hidden_dim, kernel_size=1).to(
+                mem_input.device
+            )
+        memory_features = self._memory_proj_cache(mem_input)
         spatial_size = (memory_features.shape[-2], memory_features.shape[-1])
         token_grid = self._tokens_to_grid(render_tokens, spatial_size)
         expanded_memory = memory_features.expand(token_grid.shape[0], -1, -1, -1)

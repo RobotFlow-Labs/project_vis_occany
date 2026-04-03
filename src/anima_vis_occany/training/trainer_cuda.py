@@ -46,6 +46,7 @@ class TrainingConfig:
     max_grad_norm: float = 1.0
     seed: int = 42
     effective_batch_size: int = 64
+    max_steps: int = 0  # 0 = no limit
 
     # Checkpoint
     checkpoint_dir: str = "/mnt/artifacts-datai/checkpoints/project_vis_occany"

@@ -22,7 +22,7 @@ def _masked_reduce(
     mask = (weights >= min_confidence).float()
     masked_weights = weights * mask
     denom = masked_weights.sum()
-    if float(denom) < 1e-8:
+    if float(denom.detach()) < 1e-8:
         return loss_map.new_zeros(())
     return (loss_map * masked_weights).sum() / denom
 
