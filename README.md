@@ -1,29 +1,28 @@
-# ANIMA IZANAGI — VIS-occany
+# VIS-OCCANY — ANIMA Module
 
-> Wave-7 | Japanese Mythology Theme | Module #10
+> **OccAny: 3D Occupancy Prediction (CVPR 2026)**
+> Paper: [arXiv:2603.23502](https://arxiv.org/abs/2603.23502)
 
-## Paper
-**OccAny: Generalized Urban 3D Occupancy (CVPR 2026)**
-- ArXiv: https://arxiv.org/abs/2603.23502
-- Repo: https://github.com/valeoai/OccAny
+Part of the [ANIMA Intelligence Compiler Suite](https://github.com/RobotFlow-Labs) by AIFLOW LABS LIMITED.
 
-## Stack Fit
-PHANTOMAGIA
-
-## Quick Start
-
-```bash
-# Install dependencies
-uv pip install -e ".[dev]"
-
-# Run with MLX (Mac)
-ANIMA_BACKEND=mlx python -m anima_izanagi
-
-# Run with CUDA (GPU server)
-ANIMA_BACKEND=cuda python -m anima_izanagi
-```
+## Domain
+Vision
 
 ## Status
-- Phase: Scaffold
-- MVP: 5%
-- Demo-ready: No
+- [ ] Paper read + ASSETS.md created
+- [ ] PRD-01 through PRD-07
+- [ ] Training pipeline
+- [ ] GPU training
+- [ ] Export: pth + safetensors + ONNX + TRT fp16 + TRT fp32
+- [ ] Push to HuggingFace
+- [ ] Docker serving
+
+## Quick Start
+```bash
+cd project_vis_occany
+uv venv .venv --python python3.11 && uv sync
+uv run pytest tests/ -v
+```
+
+## License
+MIT — AIFLOW LABS LIMITED
