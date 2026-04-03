@@ -4,10 +4,15 @@ Avoids redundant computation by loading pre-computed:
 - KITTI voxel grids [2, 256, 256, 32] (occupancy + semantics)
 - KITTI DINOv2 features [512, 384] (tokens x feature_dim)
 - KITTI point clouds [8192, 3] (xyz fp16)
+
+Preloads small tensors (dinov2 + pointcloud) into RAM at init to avoid
+per-sample torch.load I/O bottleneck.  Voxels are large (~8MB each) and
+loaded on demand for the train split but preloaded for val/test.
 """
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import torch
@@ -17,15 +22,7 @@ from anima_vis_occany.data.layout import DATASET_PATHS, SEMANTIC_KITTI_GRID
 
 
 class CachedKITTIDataset(Dataset):
-    """KITTI dataset backed by shared_infra pre-computed caches.
-
-    Each sample returns a dict with:
-        - voxel_occupancy: [256, 256, 32] binary occupancy grid
-        - voxel_semantics: [256, 256, 32] semantic class labels
-        - dinov2_features: [512, 384] DINOv2-Small/14 features
-        - point_cloud: [8192, 3] xyz point cloud (fp16→fp32)
-        - frame_id: int
-    """
+    """KITTI dataset backed by shared_infra pre-computed caches."""
 
     def __init__(
         self,
@@ -35,6 +32,7 @@ class CachedKITTIDataset(Dataset):
         split: str = "train",
         split_file: str | None = None,
         device: str = "cpu",
+        preload: bool | None = None,
     ) -> None:
         self.voxel_dir = Path(voxel_cache_dir or DATASET_PATHS["kitti_voxel_cache"])
         self.dinov2_dir = Path(dinov2_cache_dir or DATASET_PATHS["kitti_dinov2_features"])
@@ -54,7 +52,6 @@ class CachedKITTIDataset(Dataset):
                 splits = json.load(f)
             self.frame_ids = sorted(set(splits.get(split, all_ids)) & set(all_ids))
         else:
-            # Default 90/5/5 split
             n = len(all_ids)
             if split == "train":
                 self.frame_ids = all_ids[: int(n * 0.9)]
@@ -63,6 +60,36 @@ class CachedKITTIDataset(Dataset):
             else:
                 self.frame_ids = all_ids[int(n * 0.95) :]
 
+        # Preload strategy: always preload small tensors (dinov2 ~768KB, pc ~48KB).
+        # Preload voxels (~8MB each) only for val/test (small splits).
+        should_preload = preload if preload is not None else True
+        self._dinov2_cache: dict[int, torch.Tensor] = {}
+        self._pc_cache: dict[int, torch.Tensor] = {}
+        self._voxel_cache: dict[int, torch.Tensor] = {}
+
+        if should_preload and self.frame_ids:
+            preload_voxels = split != "train" or len(self.frame_ids) <= 1000
+            n_files = len(self.frame_ids)
+            print(
+                f"[DATA] Preloading {n_files} {split} samples "
+                f"(dinov2+pc{'+voxels' if preload_voxels else ''})...",
+                end="",
+                flush=True,
+            )
+            for fid in self.frame_ids:
+                fname = f"{fid:06d}.pt"
+                self._dinov2_cache[fid] = torch.load(
+                    self.dinov2_dir / fname, map_location="cpu", weights_only=True
+                )
+                self._pc_cache[fid] = torch.load(
+                    self.pc_dir / fname, map_location="cpu", weights_only=True
+                )
+                if preload_voxels:
+                    self._voxel_cache[fid] = torch.load(
+                        self.voxel_dir / fname, map_location="cpu", weights_only=True
+                    )
+            print(" done.", flush=True)
+
     def __len__(self) -> int:
         return len(self.frame_ids)
 
@@ -70,21 +97,30 @@ class CachedKITTIDataset(Dataset):
         fid = self.frame_ids[idx]
         fname = f"{fid:06d}.pt"
 
-        voxel = torch.load(
-            self.voxel_dir / fname, map_location=self.device, weights_only=True
-        )
-        dinov2 = torch.load(
-            self.dinov2_dir / fname, map_location=self.device, weights_only=True
-        )
-        pc = torch.load(
-            self.pc_dir / fname, map_location=self.device, weights_only=True
-        )
+        if fid in self._voxel_cache:
+            voxel = self._voxel_cache[fid]
+        else:
+            voxel = torch.load(
+                self.voxel_dir / fname, map_location="cpu", weights_only=True
+            )
+
+        dinov2 = self._dinov2_cache.get(fid)
+        if dinov2 is None:
+            dinov2 = torch.load(
+                self.dinov2_dir / fname, map_location="cpu", weights_only=True
+            )
+
+        pc = self._pc_cache.get(fid)
+        if pc is None:
+            pc = torch.load(
+                self.pc_dir / fname, map_location="cpu", weights_only=True
+            )
 
         return {
-            "voxel_occupancy": voxel[0].float(),  # [256, 256, 32]
-            "voxel_semantics": voxel[1].long(),  # [256, 256, 32]
-            "dinov2_features": dinov2.float(),  # [512, 384]
-            "point_cloud": pc.float(),  # [8192, 3]
+            "voxel_occupancy": voxel[0].float(),
+            "voxel_semantics": voxel[1].long(),
+            "dinov2_features": dinov2.float(),
+            "point_cloud": pc.float(),
             "frame_id": fid,
         }
 
@@ -111,7 +147,6 @@ class CachedKITTISequenceDataset(Dataset):
             pointcloud_cache_dir=pointcloud_cache_dir,
             split=split,
         )
-        # Only keep sequences where we have seq_len consecutive frames
         self.valid_starts: list[int] = []
         for i in range(len(self.base.frame_ids) - sequence_length + 1):
             start_fid = self.base.frame_ids[i]
@@ -142,6 +177,7 @@ def get_dataloader(
     pin_memory: bool = True,
     sequence_mode: bool = False,
     sequence_length: int = 6,
+    preload: bool | None = None,
 ) -> torch.utils.data.DataLoader:
     """Factory for KITTI cached dataloader with optimal settings."""
     if sequence_mode:
@@ -150,14 +186,17 @@ def get_dataloader(
             split=split,
         )
     else:
-        ds = CachedKITTIDataset(split=split)
+        ds = CachedKITTIDataset(split=split, preload=preload)
+
+    # When data is preloaded, workers add overhead — use 0 for small splits
+    effective_workers = 0 if (split != "train" and len(ds) < 1000) else num_workers
 
     return torch.utils.data.DataLoader(
         ds,
         batch_size=batch_size,
         shuffle=(split == "train"),
-        num_workers=num_workers,
-        pin_memory=pin_memory,
+        num_workers=effective_workers,
+        pin_memory=pin_memory and effective_workers > 0,
         drop_last=(split == "train"),
-        persistent_workers=num_workers > 0,
+        persistent_workers=effective_workers > 0,
     )
