@@ -3,20 +3,35 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "anima-izanagi"
+name = "anima-vis-occany"
 version = "0.1.0"
-description = "ANIMA IZANAGI — OccAny: Generalized Urban 3D Occupancy (CVPR 2026)"
-requires-python = ">=3.10"
+description = "ANIMA VIS-OCCANY — OccAny: Generalized Urban 3D Occupancy (CVPR 2026)"
+requires-python = ">=3.11,<3.12"
 dependencies = [
-    "torch>=2.0",
-    "numpy",
-    "opencv-python",
+    "einops>=0.8",
+    "fastapi>=0.115",
+    "huggingface-hub>=0.30",
+    "numpy>=1.26",
+    "opencv-python>=4.10",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.2",
+    "scikit-image>=0.24",
+    "timm>=1.0",
+    "torch>=2.6",
+    "trimesh>=4.4",
+    "transformers>=4.50",
+    "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]
-mlx = ["mlx>=0.10", "mlx-nn"]
-dev = ["pytest", "ruff", "mypy"]
+dev = ["mypy>=1.11", "pytest>=8.3", "ruff>=0.11"]
+mlx = ["mlx>=0.25"]
+cuda = ["torchvision>=0.21", "torchaudio>=2.6"]
+serve = ["python-multipart>=0.0.9"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/anima_vis_occany", "src/anima_izanagi"]

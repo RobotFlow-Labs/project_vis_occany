@@ -1,19 +1,41 @@
 [project]
-name = "anima-izanagi"
-codename = "IZANAGI"
+name = "anima-vis-occany"
+codename = "VIS-OCCANY"
 functional_name = "VIS-occany"
 wave = 7
 paper_arxiv = "2603.23502"
+package_name = "anima_vis_occany"
+python_version = "3.11"
 
 [compute]
 backend = "auto"  # "mlx", "cuda", "auto"
 precision = "fp32"
+supports_cuda = true
+supports_mlx = true
 
 [data]
 shared_volume = "/Volumes/AIFlowDev/RobotFlowLabs/datasets"
 repos_volume = "/Volumes/AIFlowDev/RobotFlowLabs/repos/wave7"
+artifacts_volume = "/Volumes/AIFlowDev/RobotFlowLabs/artifacts"
+sequence_length_min = 6
+sequence_length_max = 10
+frame_hz = 2
 
 [hardware]
 zed2i = true
 unitree_l2_lidar = true
 cobot_xarm6 = false  # Set true when purchased
+
+[checkpoints]
+default_checkpoint_id = "occany_must3r"
+default_root = "/mnt/forge-data/models/occany"
+grounding_dino = "/mnt/forge-data/models/groundingdino/groundingdino_swinb_cogcoor.pth"
+sam2 = "/mnt/forge-data/models/sam2/sam2.1_hiera_large.pt"
+
+[inference]
+sequence_n_fwd = 10
+sequence_forward_shift_m = 3.0
+monocular_n_fwd = 50
+monocular_forward_shift_m = 1.0
+lateral_shift_m = 2.0
+horizontal_angles_deg = [0, 60, -60]

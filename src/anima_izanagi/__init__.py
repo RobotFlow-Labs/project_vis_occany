@@ -1,4 +1,5 @@
-"""ANIMA IZANAGI — OccAny: Generalized Urban 3D Occupancy (CVPR 2026)"""
-from .version import __version__
+"""Compatibility shim for the legacy package name."""
+
+from anima_vis_occany import __version__
 
 __all__ = ["__version__"]

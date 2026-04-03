@@ -1,13 +1,11 @@
 version: "3.8"
+
 services:
-  izanagi:
-    build: .
-    volumes:
-      - /Volumes/AIFlowDev/RobotFlowLabs/datasets:/data:ro
+  vis-occany:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
     environment:
-      - ANIMA_BACKEND=cuda
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - capabilities: [gpu]
+      ANIMA_BACKEND: "${ANIMA_BACKEND:-cpu}"
+    ports:
+      - "8000:8000"

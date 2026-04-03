@@ -1,0 +1,11 @@
+version: "3.8"
+
+services:
+  vis-occany-serve:
+    build:
+      context: .
+      dockerfile: Dockerfile.serve
+    environment:
+      ANIMA_BACKEND: "${ANIMA_BACKEND:-cpu}"
+    ports:
+      - "8000:8000"

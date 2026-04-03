@@ -2,7 +2,7 @@
 
 > Module: VIS-OCCANY | Priority: P0
 > Depends on: PRD-01
-> Status: ⬜ Not started
+> Status: ✅ Complete
 
 ## Objective
 The ANIMA model core reproduces OccAny's reconstruction, scene-memory, segmentation-forcing, and novel-view rendering mechanisms behind a stable training interface.
@@ -18,11 +18,11 @@ Key paper statements:
 - Rendering uses a 6-block encoder distilled from a 24-block reconstruction encoder.
 
 ## Acceptance Criteria
-- [ ] Reconstruction wrapper returns `F_i`, `P_global`, `P_local`, `C_i`, and `v_i`.
-- [ ] Scene memory is accumulated across reconstruction frames and exposed for rendering.
-- [ ] Rendering path accepts memory plus tokenized projected modalities and outputs rendered pointmaps/features.
-- [ ] Pointmap, local-pointmap, segmentation-forcing, and encoder-distillation losses are implemented.
-- [ ] Test: `uv run pytest tests/test_model_reconstruction.py tests/test_model_rendering.py tests/test_losses.py -v` passes.
+- [x] Reconstruction wrapper returns `F_i`, `P_global`, `P_local`, `C_i`, and `v_i`.
+- [x] Scene memory is accumulated across reconstruction frames and exposed for rendering.
+- [x] Rendering path accepts memory plus tokenized projected modalities and outputs rendered pointmaps/features.
+- [x] Pointmap, local-pointmap, segmentation-forcing, and encoder-distillation losses are implemented.
+- [x] Test: `uv run pytest tests/test_model_reconstruction.py tests/test_model_rendering.py tests/test_losses.py -v` passes.
 
 ## Files to Create
 | File | Purpose | Paper Ref | Est. Lines |

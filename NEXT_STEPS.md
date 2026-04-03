@@ -20,8 +20,8 @@ This project covers exactly one paper: OccAny: Generalized Unconstrained Urban 3
 
 ## 3. Current Status
 - **Date**: 2026-04-03
-- **Phase**: Planning complete, implementation not started
-- **MVP Readiness**: 15%
+- **Phase**: PRD-01, PRD-02, and PRD-03 complete, PRD-04 ready
+- **MVP Readiness**: 55%
 - **Accomplished**:
   1. Paper read and implementation facts extracted
   2. `ASSETS.md` created
@@ -29,14 +29,21 @@ This project covers exactly one paper: OccAny: Generalized Unconstrained Urban 3
   4. Standard 7-PRD suite generated in `prds/`
   5. Task breakdown generated in `tasks/`
   6. Top-level `PRD.md` refreshed
-- **Current Active Task**: `tasks/PRD-0101.md`
+- 7. Foundation package scaffold implemented and verified
+- 8. Python 3.11 + `uv` environment normalized
+- 9. Minimal ANIMA infra files added (`anima_module.yaml`, serve/docker/train stubs)
+- 10. Core model scaffold implemented: reconstruction wrapper, scene memory, rendering stage, and training losses
+- 11. Added model tests plus core-model dependencies (`einops`, `timm`, `transformers`)
+- 12. Inference scaffold implemented: checkpoint registry, TTVA sampler, tokenization, voxelization, optional semantic prompting, and CLI entrypoint
+- **Current Active Task**: `tasks/PRD-0401.md`
 - **Next Three Tasks**:
-  1. `tasks/PRD-0101.md`
-  2. `tasks/PRD-0102.md`
-  3. `tasks/PRD-0103.md`
+  1. `tasks/PRD-0401.md`
+  2. `tasks/PRD-0402.md`
+  3. `tasks/PRD-0403.md`
 - **Blockers**:
   - Checkpoints not yet downloaded
   - Datasets not yet staged on shared storage
+  - Training remains blocked until CUDA-host bootstrap is used with `scripts/bootstrap_cuda.sh`
 
 ## 4. Datasets
 ### Required for this paper
@@ -74,3 +81,6 @@ This project covers exactly one paper: OccAny: Generalized Unconstrained Urban 3
 |------|-------|---------------|
 | 2026-04-03 | ANIMA Research Agent | Project scaffolded |
 | 2026-04-03 | Codex | Read paper, generated assets/PRD suite/tasks, normalized planning docs to VIS-OCCANY |
+| 2026-04-03 | Codex | Completed PRD-01 foundation scaffold, added Python 3.11/uv config split, created Gate 3 infra files, passed config/type tests and lint |
+| 2026-04-03 | Codex | Completed PRD-02 core model scaffold, added reconstruction/memory/rendering/loss modules, synced dependencies, passed full pytest and ruff |
+| 2026-04-03 | Codex | Completed PRD-03 inference scaffold, added checkpoint registry/TTVA/voxelizer/CLI flow, passed inference tests, full pytest, and CLI smoke run |

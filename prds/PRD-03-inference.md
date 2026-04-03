@@ -2,7 +2,7 @@
 
 > Module: VIS-OCCANY | Priority: P0
 > Depends on: PRD-02
-> Status: ⬜ Not started
+> Status: ✅ Complete
 
 ## Objective
 Inference turns RGB-only inputs into voxelized occupancy and optional semantic occupancy using the paper's reconstruction + TTVA + voxelization pipeline.
@@ -13,12 +13,12 @@ OccAny inference first reconstructs geometry, then samples novel views around th
 **Paper reference**: Sec. 3.3, Sec. 4.1, Appendix B.6-B.7
 
 ## Acceptance Criteria
-- [ ] Checkpoint registry loads at least the Must3R/SAM2-based OccAny weights.
-- [ ] TTVA sampler supports sequence/surround defaults and denser monocular defaults from the paper.
-- [ ] Aggregation + voxelization outputs benchmark-compatible grids.
-- [ ] Semantic prompting remains optional and does not block geometry-only inference.
-- [ ] CLI entry points run a smoke inference over sample inputs.
-- [ ] Test: `uv run pytest tests/test_inference_pipeline.py tests/test_voxelizer.py -v` passes.
+- [x] Checkpoint registry loads at least the Must3R/SAM2-based OccAny weights.
+- [x] TTVA sampler supports sequence/surround defaults and denser monocular defaults from the paper.
+- [x] Aggregation + voxelization outputs benchmark-compatible grids.
+- [x] Semantic prompting remains optional and does not block geometry-only inference.
+- [x] CLI entry points run a smoke inference over sample inputs.
+- [x] Test: `uv run pytest tests/test_inference_pipeline.py tests/test_voxelizer.py -v` passes.
 
 ## Files to Create
 | File | Purpose | Paper Ref | Est. Lines |

@@ -1,0 +1,15 @@
+name: vis_occany
+codename: VIS-OCCANY
+domain: vision
+entrypoints:
+  train: scripts/train.py
+  serve: src/anima_vis_occany/serve.py
+runtime:
+  python: "3.11"
+  package_manager: uv
+  backends:
+    - mlx
+    - cuda
+paper:
+  arxiv: "2603.23502"
+  title: "OccAny: Generalized Unconstrained Urban 3D Occupancy"

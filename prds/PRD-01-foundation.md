@@ -2,7 +2,7 @@
 
 > Module: VIS-OCCANY | Priority: P0
 > Depends on: None
-> Status: ⬜ Not started
+> Status: ✅ Complete
 
 ## Objective
 The repo exposes a clean `anima_vis_occany` package with normalized settings, dataset schemas, and testable geometry/data contracts.
@@ -18,11 +18,11 @@ Key paper facts to preserve:
 - Datasets span Waymo, DDAD, PandaSet, VKITTI2, ONCE for training and SemanticKITTI / Occ3D-nuScenes for evaluation.
 
 ## Acceptance Criteria
-- [ ] The package surface is renamed from `anima_izanagi` to `anima_vis_occany` in code and config entry points.
-- [ ] Pydantic settings encode checkpoint paths, dataset roots, and inference defaults.
-- [ ] Dataset sample types cover sequence, monocular, and surround-view cases.
-- [ ] Geometry/data tests validate tensor shapes and voxel-grid metadata.
-- [ ] Test: `uv run pytest tests/test_config.py tests/test_types.py -v` passes.
+- [x] The package surface is renamed from `anima_izanagi` to `anima_vis_occany` in code and config entry points.
+- [x] Pydantic settings encode checkpoint paths, dataset roots, and inference defaults.
+- [x] Dataset sample types cover sequence, monocular, and surround-view cases.
+- [x] Geometry/data tests validate tensor shapes and voxel-grid metadata.
+- [x] Test: `uv run pytest tests/test_config.py tests/test_types.py -v` passes.
 
 ## Files to Create
 | File | Purpose | Paper Ref | Est. Lines |
