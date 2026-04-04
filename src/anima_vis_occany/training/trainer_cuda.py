@@ -166,32 +166,58 @@ class EarlyStopping:
         return self.counter >= self.patience
 
 
+LOSS_WEIGHTS = {
+    "global_pointmap": 1.0,
+    "local_pointmap": 1.0,
+    "voxel_occupancy": 0.5,
+    "segmentation_forcing": 0.1,
+    "distillation": 0.5,
+}
+
+
 def compute_training_loss(
     reconstruction_output,
     rendering_output,
     target_pointmaps: torch.Tensor,
     target_features: torch.Tensor | None = None,
+    pred_voxels: torch.Tensor | None = None,
+    gt_voxels: torch.Tensor | None = None,
+    pointmap_mask: torch.Tensor | None = None,
 ) -> dict[str, torch.Tensor]:
     """Compute all training losses from paper Sec 3.4."""
+    from anima_vis_occany.training.losses import voxel_occupancy_loss
+
     losses = {}
+
+    # Pointmap regression losses (confidence-weighted)
+    confidence = reconstruction_output.confidence
+    if pointmap_mask is not None:
+        # Mask confidence to only supervised cells
+        conf_for_pts = confidence * pointmap_mask.float()
+    else:
+        conf_for_pts = confidence
 
     losses["global_pointmap"] = global_pointmap_loss(
         reconstruction_output.global_pointmaps,
         target_pointmaps,
-        confidence=reconstruction_output.confidence,
+        confidence=conf_for_pts,
     )
 
     losses["local_pointmap"] = local_pointmap_loss(
         reconstruction_output.local_pointmaps,
         target_pointmaps,
-        confidence=reconstruction_output.confidence,
+        confidence=conf_for_pts,
     )
 
+    # Voxel occupancy loss (CUDA voxelizer output vs GT)
+    if pred_voxels is not None and gt_voxels is not None:
+        losses["voxel_occupancy"] = voxel_occupancy_loss(pred_voxels, gt_voxels)
+
+    # Segmentation forcing (DINOv2 feature distillation)
     if target_features is not None:
-        # Downsample confidence to match sam_features spatial dims
         sam_h, sam_w = reconstruction_output.sam_features.shape[1:3]
         conf_ds = torch.nn.functional.interpolate(
-            reconstruction_output.confidence.unsqueeze(1),
+            confidence.unsqueeze(1),
             size=(sam_h, sam_w),
             mode="bilinear",
             align_corners=False,
@@ -204,13 +230,18 @@ def compute_training_loss(
             confidence=conf_ds.reshape(-1),
         )
 
+    # Encoder distillation
     if rendering_output.student_features and rendering_output.teacher_features:
         losses["distillation"] = encoder_distillation_loss(
             rendering_output.student_features,
             rendering_output.teacher_features,
         )
 
-    losses["total"] = sum(losses.values(), torch.zeros(()))
+    # Weighted total
+    total = torch.zeros((), device=reconstruction_output.confidence.device)
+    for name, loss_val in losses.items():
+        total = total + LOSS_WEIGHTS.get(name, 1.0) * loss_val
+    losses["total"] = total
     return losses
 
 

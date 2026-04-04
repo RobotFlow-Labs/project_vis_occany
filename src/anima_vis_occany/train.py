@@ -1,14 +1,14 @@
-"""CUDA-optimized training entrypoint for VIS-OCCANY.
+"""CUDA-optimized training for VIS-OCCANY with DINOv2 + CUDA voxelizer.
 
 Usage:
     CUDA_VISIBLE_DEVICES=1 nohup uv run python -m anima_vis_occany.train \
-        --config configs/paper.toml > /mnt/artifacts-datai/logs/project_vis_occany/train.log 2>&1 &
+        --config configs/paper.toml \
+        > /mnt/artifacts-datai/logs/project_vis_occany/train.log 2>&1 &
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import random
 import time
@@ -18,12 +18,14 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from anima_vis_occany.config import load_settings
-from anima_vis_occany.cuda.voxelizer_cuda import trilinear_voxelize_cuda
-from anima_vis_occany.data.cached_dataset import CachedKITTIDataset, get_dataloader
+from anima_vis_occany.cuda.voxelizer_cuda import trilinear_voxelize_fused
+from anima_vis_occany.data.cached_dataset import get_dataloader
 from anima_vis_occany.data.layout import SEMANTIC_KITTI_GRID
+from anima_vis_occany.inference.tokenizer import tokenize_novel_views
+from anima_vis_occany.inference.ttva import sample_ttva_views
 from anima_vis_occany.model.reconstruction import ReconstructionStage
 from anima_vis_occany.model.rendering import NovelViewRenderingStage
+from anima_vis_occany.training.losses import project_pointcloud_to_grid
 from anima_vis_occany.training.trainer_cuda import (
     CheckpointManager,
     EarlyStopping,
@@ -45,45 +47,94 @@ def set_seed(seed: int) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="VIS-OCCANY CUDA training")
     parser.add_argument("--config", default="configs/paper.toml")
-    parser.add_argument("--max-steps", type=int, default=0, help="0=full training")
-    parser.add_argument("--resume", default=None, help="Path to checkpoint to resume from")
-    parser.add_argument("--batch-size", type=int, default=0, help="0=auto-detect")
+    parser.add_argument("--max-steps", type=int, default=0)
+    parser.add_argument("--resume", default=None)
+    parser.add_argument("--batch-size", type=int, default=0, help="0=auto")
     parser.add_argument("--epochs", type=int, default=0, help="0=use config")
     parser.add_argument("--lr", type=float, default=0.0, help="0=use config")
+    parser.add_argument("--grad-accum", type=int, default=4)
     parser.add_argument("--device", default="cuda:0")
     return parser
 
 
-def auto_batch_size(model: torch.nn.Module, device: torch.device, target: float = 0.65) -> int:
-    """Binary search for optimal batch size."""
-    total_mb = torch.cuda.get_device_properties(device).total_memory // (1024 * 1024)
-    target_mb = total_mb * target
-    model.eval()
-    best = 1
-    lo, hi = 1, 128
+def forward_step(
+    model_recon: ReconstructionStage,
+    model_render: NovelViewRenderingStage,
+    batch: dict[str, torch.Tensor],
+    device: torch.device,
+    settings=None,
+) -> tuple[dict[str, torch.Tensor], dict]:
+    """Single forward pass returning losses dict + debug info."""
+    dinov2_feats = batch["dinov2_features"].to(device, non_blocking=True)
+    point_clouds = batch["point_cloud"].to(device, non_blocking=True)
+    gt_voxels = batch["voxel_occupancy"].to(device, non_blocking=True)
 
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        torch.cuda.empty_cache()
-        try:
-            with torch.no_grad():
-                dummy = torch.randn(mid, 64, 96, 3, device=device)
-                _ = model(dummy)
-                torch.cuda.synchronize()
-            used = torch.cuda.memory_allocated(device) // (1024 * 1024)
-            if used <= target_mb:
-                best = mid
-                lo = mid + 1
-            else:
-                hi = mid - 1
-            del dummy
-            torch.cuda.empty_cache()
-        except torch.cuda.OutOfMemoryError:
-            hi = mid - 1
-            torch.cuda.empty_cache()
+    bs = dinov2_feats.shape[0]
 
-    model.train()
-    return best
+    # Reconstruction from pre-computed DINOv2 features
+    recon_out = model_recon(dinov2_feats)
+
+    # TTVA: sample novel-view poses from predicted poses
+    ttva_poses = sample_ttva_views(
+        recon_out.poses, mode="sequence", settings=settings
+    )
+    render_tokens = tokenize_novel_views(
+        ttva_poses,
+        spatial_size=(recon_out.decoder_tokens.shape[1], recon_out.decoder_tokens.shape[2]),
+        feature_dim=model_recon.hidden_dim,
+    )
+
+    # Novel-view rendering
+    render_out = model_render(recon_out.memory, render_tokens)
+
+    # CUDA voxelization of predicted pointmaps
+    pred_voxels = trilinear_voxelize_fused(
+        recon_out.global_pointmaps.float(),
+        render_out.rendered_pointmaps.float(),
+        SEMANTIC_KITTI_GRID,
+        recon_confidence=recon_out.confidence,
+        render_confidence=render_out.rendered_confidence,
+    )
+
+    # Target pointmaps from GT point clouds
+    target_pts, valid_mask = project_pointcloud_to_grid(
+        point_clouds,
+        spatial_size=(
+            recon_out.global_pointmaps.shape[1],
+            recon_out.global_pointmaps.shape[2],
+        ),
+    )
+
+    # DINOv2 features as distillation target for segmentation forcing
+    # Reshape cached features to match sam_features spatial dims
+    sam_h, sam_w = recon_out.sam_features.shape[1:3]
+    feat_dim = recon_out.sam_features.shape[-1]
+    target_feat_tokens = sam_h * sam_w
+    if dinov2_feats.shape[1] >= target_feat_tokens:
+        target_features = dinov2_feats[:, :target_feat_tokens, :feat_dim].reshape(
+            bs, sam_h, sam_w, feat_dim
+        )
+    else:
+        target_features = None
+
+    # Compute all losses
+    losses = compute_training_loss(
+        recon_out,
+        render_out,
+        target_pointmaps=target_pts,
+        target_features=target_features,
+        pred_voxels=pred_voxels,
+        gt_voxels=gt_voxels[0] if gt_voxels.ndim == 4 else gt_voxels,
+        pointmap_mask=valid_mask,
+    )
+
+    debug = {
+        "pred_voxels_sum": float(pred_voxels.detach().sum()),
+        "gt_voxels_sum": float((gt_voxels > 0).sum()),
+        "valid_cells": float(valid_mask.detach().sum()),
+    }
+
+    return losses, debug
 
 
 def train_epoch(
@@ -99,123 +150,78 @@ def train_epoch(
     global_step: int,
     ckpt_mgr: CheckpointManager,
     log_path: Path,
+    grad_accum: int = 4,
+    settings=None,
 ) -> tuple[float, int]:
-    """Run one training epoch. Returns (avg_loss, global_step)."""
+    """Run one training epoch."""
     model_recon.train()
     model_render.train()
     total_loss = 0.0
     n_batches = 0
     epoch_start = time.perf_counter()
+    optimizer.zero_grad(set_to_none=True)
 
     for batch_idx, batch in enumerate(loader):
-        # Move data to GPU
-        gt_voxels = batch["voxel_occupancy"].to(device, non_blocking=True)
-        gt_semantics = batch["voxel_semantics"].to(device, non_blocking=True)
-        point_clouds = batch["point_cloud"].to(device, non_blocking=True)
-        dinov2_feats = batch["dinov2_features"].to(device, non_blocking=True)
-
-        # Create synthetic frames from point cloud projections (scaffold approach)
-        bs = point_clouds.shape[0]
-        frames = torch.randn(bs, 64, 96, 3, device=device)
-
-        optimizer.zero_grad(set_to_none=True)
-
         with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-            # Forward: reconstruction
-            recon_out = model_recon(frames)
-
-            # Forward: rendering with TTVA-like tokens
-            render_tokens = torch.randn(
-                bs, recon_out.decoder_tokens.shape[1],
-                recon_out.decoder_tokens.shape[2],
-                model_recon.hidden_dim,
-                device=device,
+            losses, debug = forward_step(
+                model_recon, model_render, batch, device, settings
             )
-            # Use first sample's memory for rendering (batch dim collapsed)
-            render_out = model_render(recon_out.memory, render_tokens)
+            loss = losses["total"] / grad_accum
 
-            # Target pointmaps from GT point clouds (reshaped to match model output)
-            target_pts = point_clouds[:, :recon_out.global_pointmaps.shape[1]
-                                      * recon_out.global_pointmaps.shape[2], :]
-            target_pts = target_pts.reshape(
-                bs,
-                recon_out.global_pointmaps.shape[1],
-                recon_out.global_pointmaps.shape[2],
-                3,
-            )
-
-            # Compute losses
-            losses = compute_training_loss(
-                recon_out,
-                render_out,
-                target_pointmaps=target_pts,
-                target_features=dinov2_feats[:, :recon_out.sam_features.shape[1]
-                                             * recon_out.sam_features.shape[2], :]
-                .reshape(
-                    bs,
-                    recon_out.sam_features.shape[1],
-                    recon_out.sam_features.shape[2],
-                    -1,
-                )[..., :recon_out.sam_features.shape[-1]]
-                if dinov2_feats.shape[-1] >= recon_out.sam_features.shape[-1]
-                else None,
-            )
-            loss = losses["total"]
-
-        # NaN detection
         if torch.isnan(loss):
             print(f"[FATAL] Loss is NaN at step {global_step}. Stopping.")
-            print("[FIX] Reduce lr by 10x, check data, check gradient clipping")
             return float("nan"), global_step
 
-        # Backward with AMP
         scaler.scale(loss).backward()
-        scaler.unscale_(optimizer)
-        torch.nn.utils.clip_grad_norm_(
-            list(model_recon.parameters()) + list(model_render.parameters()),
-            cfg.max_grad_norm,
-        )
-        scaler.step(optimizer)
-        scaler.update()
-        scheduler.step()
 
-        global_step += 1
-        total_loss += loss.item()
-        n_batches += 1
-
-        # Logging every 10 steps
-        if global_step % 10 == 0:
-            lr = optimizer.param_groups[0]["lr"]
-            elapsed = time.perf_counter() - epoch_start
-            samples_per_sec = (n_batches * bs) / max(elapsed, 1e-6)
-            print(
-                f"  [Step {global_step}] loss={loss.item():.4f} "
-                f"lr={lr:.2e} throughput={samples_per_sec:.1f} samples/s"
+        if (batch_idx + 1) % grad_accum == 0:
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(
+                list(model_recon.parameters()) + list(model_render.parameters()),
+                cfg.max_grad_norm,
             )
-            log_metrics(log_path, global_step, epoch, {
-                "train_loss": loss.item(),
-                "lr": lr,
-                "throughput": samples_per_sec,
-            })
+            scaler.step(optimizer)
+            scaler.update()
+            optimizer.zero_grad(set_to_none=True)
+            scheduler.step()
+            global_step += 1
 
-        # Step-based checkpointing
-        if global_step % cfg.save_every_n_steps == 0:
-            state = {
-                "model_recon": model_recon.state_dict(),
-                "model_render": model_render.state_dict(),
-                "optimizer": optimizer.state_dict(),
-                "scheduler": scheduler.state_dict(),
-                "scaler": scaler.state_dict(),
-                "epoch": epoch,
-                "step": global_step,
-                "loss": loss.item(),
-            }
-            ckpt_mgr.save(state, loss.item(), global_step)
-            print(f"  [CKPT] Saved at step {global_step}")
+            total_loss += losses["total"].item()
+            n_batches += 1
 
-        # Max steps limit
-        if cfg.max_steps > 0 and global_step >= cfg.max_steps:
-            break
+            if global_step % 10 == 0:
+                lr = optimizer.param_groups[0]["lr"]
+                elapsed = time.perf_counter() - epoch_start
+                bs = batch["dinov2_features"].shape[0]
+                sps = (n_batches * bs * grad_accum) / max(elapsed, 1e-6)
+                vram = torch.cuda.memory_allocated(device) // (1024 * 1024)
+                loss_parts = " ".join(
+                    f"{k}={v.item():.3f}" for k, v in losses.items() if k != "total"
+                )
+                print(
+                    f"  [Step {global_step}] total={losses['total'].item():.4f} "
+                    f"{loss_parts} lr={lr:.2e} sps={sps:.1f} VRAM={vram}MB"
+                )
+                log_metrics(log_path, global_step, epoch, {
+                    k: v.item() for k, v in losses.items()
+                } | {"lr": lr, "vram_mb": vram})
+
+            if global_step % cfg.save_every_n_steps == 0:
+                state = {
+                    "model_recon": model_recon.state_dict(),
+                    "model_render": model_render.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "scheduler": scheduler.state_dict(),
+                    "scaler": scaler.state_dict(),
+                    "epoch": epoch,
+                    "step": global_step,
+                    "loss": losses["total"].item(),
+                }
+                ckpt_mgr.save(state, losses["total"].item(), global_step)
+                print(f"  [CKPT] Saved at step {global_step}")
+
+            if cfg.max_steps > 0 and global_step >= cfg.max_steps:
+                break
 
     avg_loss = total_loss / max(n_batches, 1)
     return avg_loss, global_step
@@ -227,130 +233,114 @@ def validate(
     model_render: NovelViewRenderingStage,
     loader: DataLoader,
     device: torch.device,
+    settings=None,
 ) -> float:
     """Run validation and return avg loss."""
     model_recon.eval()
     model_render.eval()
     total_loss = 0.0
-    n_batches = 0
+    n = 0
 
     for batch in loader:
-        point_clouds = batch["point_cloud"].to(device, non_blocking=True)
-        bs = point_clouds.shape[0]
-        frames = torch.randn(bs, 64, 96, 3, device=device)
-
         with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-            recon_out = model_recon(frames)
-            render_tokens = torch.randn(
-                bs, recon_out.decoder_tokens.shape[1],
-                recon_out.decoder_tokens.shape[2],
-                model_recon.hidden_dim,
-                device=device,
+            losses, _ = forward_step(
+                model_recon, model_render, batch, device, settings
             )
-            render_out = model_render(recon_out.memory, render_tokens)
+        total_loss += losses["total"].item()
+        n += 1
 
-            target_pts = point_clouds[:, :recon_out.global_pointmaps.shape[1]
-                                      * recon_out.global_pointmaps.shape[2], :]
-            target_pts = target_pts.reshape(
-                bs,
-                recon_out.global_pointmaps.shape[1],
-                recon_out.global_pointmaps.shape[2],
-                3,
-            )
-            losses = compute_training_loss(recon_out, render_out, target_pts)
-            total_loss += losses["total"].item()
-            n_batches += 1
-
-    return total_loss / max(n_batches, 1)
+    return total_loss / max(n, 1)
 
 
 def main() -> int:
     args = build_parser().parse_args()
-    settings = load_settings()
 
-    # Training config
+    from anima_vis_occany.config import load_settings
+
+    settings = load_settings()
     cfg = TrainingConfig()
     if args.epochs > 0:
         cfg.epochs = args.epochs
     if args.lr > 0:
         cfg.learning_rate = args.lr
-    if args.max_steps > 0:
-        cfg.max_steps = args.max_steps
-    else:
-        cfg.max_steps = 0
+    cfg.max_steps = args.max_steps
+    grad_accum = args.grad_accum
 
     device = torch.device(args.device)
     set_seed(cfg.seed)
 
-    # Create output dirs
     os.makedirs(cfg.checkpoint_dir, exist_ok=True)
     os.makedirs(cfg.log_dir, exist_ok=True)
     os.makedirs(cfg.tensorboard_dir, exist_ok=True)
-
     log_path = Path(cfg.log_dir) / f"train_{time.strftime('%Y%m%d_%H%M')}.jsonl"
 
-    # Models → GPU
-    model_recon = ReconstructionStage().to(device)
-    model_render = NovelViewRenderingStage(
-        hidden_dim=model_recon.hidden_dim,
-        sam_feature_dim=model_recon.sam_feature_dim,
-        output_scale=model_recon.token_stride,
+    # Models — DINOv2-based reconstruction + rendering
+    model_recon = ReconstructionStage(
+        hidden_dim=384,
+        sam_feature_dim=64,
+        decoder_depth=6,
+        decoder_heads=6,
+        spatial_h=16,
+        spatial_w=32,
     ).to(device)
 
-    # Materialize lazy layers with a single forward pass
+    model_render = NovelViewRenderingStage(
+        hidden_dim=384,
+        sam_feature_dim=64,
+        output_scale=14,
+    ).to(device)
+
+    # Materialize lazy layers in rendering
     with torch.no_grad():
-        dummy = torch.randn(2, 64, 96, 3, device=device)
-        r = model_recon(dummy)
-        t = torch.randn(
-            2, r.decoder_tokens.shape[1], r.decoder_tokens.shape[2],
-            model_recon.hidden_dim, device=device,
+        dummy_feats = torch.randn(2, 512, 384, device=device)
+        r = model_recon(dummy_feats)
+        t = tokenize_novel_views(
+            r.poses,
+            spatial_size=(r.decoder_tokens.shape[1], r.decoder_tokens.shape[2]),
+            feature_dim=384,
         )
         model_render(r.memory, t)
-    del dummy, r, t
+    del dummy_feats, r, t
     torch.cuda.empty_cache()
 
     total_params = sum(p.numel() for p in model_recon.parameters()) + \
         sum(p.numel() for p in model_render.parameters())
+    trainable_params = sum(
+        p.numel() for p in model_recon.parameters() if p.requires_grad
+    ) + sum(p.numel() for p in model_render.parameters() if p.requires_grad)
 
-    # Auto batch size
-    if args.batch_size > 0:
-        batch_size = args.batch_size
-    else:
-        batch_size = auto_batch_size(model_recon, device)
-    print(f"[BATCH] Using batch_size={batch_size}")
-
-    # Check VRAM
-    torch.cuda.empty_cache()
-    vram_total = torch.cuda.get_device_properties(device).total_memory // (1024 * 1024)
+    # Batch size
+    batch_size = args.batch_size if args.batch_size > 0 else 8
 
     # Data loaders
     train_loader = get_dataloader(split="train", batch_size=batch_size, num_workers=4)
-    val_loader = get_dataloader(split="val", batch_size=batch_size, num_workers=2)
+    val_loader = get_dataloader(split="val", batch_size=batch_size, num_workers=0)
 
-    # Optimizer
-    all_params = list(model_recon.parameters()) + list(model_render.parameters())
+    # Optimizer — only trainable params
+    trainable = [p for p in model_recon.parameters() if p.requires_grad] + \
+        [p for p in model_render.parameters() if p.requires_grad]
     optimizer = torch.optim.AdamW(
-        all_params, lr=cfg.learning_rate, weight_decay=cfg.weight_decay
+        trainable, lr=cfg.learning_rate, weight_decay=cfg.weight_decay
     )
 
-    total_steps = len(train_loader) * cfg.epochs
-    warmup_steps = int(total_steps * cfg.warmup_epochs / cfg.epochs) if cfg.epochs > 0 else 500
+    total_steps = (len(train_loader) // grad_accum) * cfg.epochs
+    warmup_steps = max(int(total_steps * 0.05), 10)
     scheduler = WarmupCosineScheduler(
-        optimizer, warmup_steps=warmup_steps, total_steps=total_steps, min_lr=cfg.min_learning_rate
+        optimizer, warmup_steps=warmup_steps, total_steps=total_steps,
+        min_lr=cfg.min_learning_rate,
     )
     scaler = torch.amp.GradScaler("cuda")
     ckpt_mgr = CheckpointManager(
         cfg.checkpoint_dir, keep_top_k=cfg.keep_top_k,
-        metric=cfg.checkpoint_metric, mode=cfg.checkpoint_mode
+        metric=cfg.checkpoint_metric, mode=cfg.checkpoint_mode,
     )
     early_stop = EarlyStopping(
-        patience=cfg.patience, min_delta=cfg.min_delta, mode=cfg.checkpoint_mode
+        patience=cfg.patience, min_delta=cfg.min_delta, mode=cfg.checkpoint_mode,
     )
 
     start_epoch = 0
     global_step = 0
 
-    # Resume
     if args.resume:
         ckpt = torch.load(args.resume, map_location=device, weights_only=False)
         model_recon.load_state_dict(ckpt["model_recon"])
@@ -362,19 +352,20 @@ def main() -> int:
         global_step = ckpt["step"]
         print(f"[RESUME] From epoch {start_epoch}, step {global_step}")
 
-    # Print training summary
+    vram_total = torch.cuda.get_device_properties(device).total_memory // (1024 * 1024)
+    effective_bs = batch_size * grad_accum
     print("=" * 70)
     print(f"[CONFIG] {args.config}")
-    print(f"[BATCH] batch_size={batch_size}")
+    print(f"[BATCH] bs={batch_size} x accum={grad_accum} = effective {effective_bs}")
     print(f"[GPU] {torch.cuda.get_device_name(device)} ({vram_total}MB)")
     print(f"[DATA] train={len(train_loader.dataset)} val={len(val_loader.dataset)}")
-    print(f"[MODEL] {total_params / 1e6:.1f}M parameters")
-    print(f"[TRAIN] {cfg.epochs} epochs, lr={cfg.learning_rate}, optimizer=AdamW")
+    print(f"[MODEL] {total_params / 1e6:.1f}M total, {trainable_params / 1e6:.1f}M trainable")
+    print(f"[TRAIN] {cfg.epochs} epochs, lr={cfg.learning_rate}, optimizer=AdamW, bf16 AMP")
+    print(f"[VOXEL] CUDA voxelizer active, grid={SEMANTIC_KITTI_GRID.shape}")
     print(f"[CKPT] save every {cfg.save_every_n_steps} steps, keep best {cfg.keep_top_k}")
     print(f"[LOG] {log_path}")
     print("=" * 70)
 
-    # Training loop
     for epoch in range(start_epoch, cfg.epochs):
         epoch_start = time.perf_counter()
         print(f"\n[Epoch {epoch + 1}/{cfg.epochs}]")
@@ -382,32 +373,28 @@ def main() -> int:
         train_loss, global_step = train_epoch(
             model_recon, model_render, train_loader, optimizer, scheduler,
             scaler, device, cfg, epoch, global_step, ckpt_mgr, log_path,
+            grad_accum=grad_accum, settings=settings,
         )
 
-        if train_loss != train_loss:  # NaN check
-            print("[ABORT] Training stopped due to NaN loss.")
+        if train_loss != train_loss:
+            print("[ABORT] NaN loss.")
             return 1
 
-        val_loss = validate(model_recon, model_render, val_loader, device)
+        val_loss = validate(model_recon, model_render, val_loader, device, settings)
 
         epoch_time = time.perf_counter() - epoch_start
         vram_used = torch.cuda.memory_allocated(device) // (1024 * 1024)
-        vram_pct = vram_used / vram_total * 100
 
+        vram_pct = vram_used * 100 // vram_total
         print(
-            f"  [Epoch {epoch + 1}] train_loss={train_loss:.4f} "
-            f"val_loss={val_loss:.4f} time={epoch_time:.1f}s "
-            f"VRAM={vram_used}MB/{vram_total}MB ({vram_pct:.0f}%)"
+            f"  [Epoch {epoch + 1}] train={train_loss:.4f} val={val_loss:.4f} "
+            f"time={epoch_time:.1f}s VRAM={vram_used}/{vram_total}MB ({vram_pct}%)"
         )
-
         log_metrics(log_path, global_step, epoch, {
-            "train_loss": train_loss,
-            "val_loss": val_loss,
-            "epoch_time_s": epoch_time,
-            "vram_mb": vram_used,
+            "train_loss": train_loss, "val_loss": val_loss,
+            "epoch_time_s": epoch_time, "vram_mb": vram_used,
         })
 
-        # Save checkpoint on epoch end
         state = {
             "model_recon": model_recon.state_dict(),
             "model_render": model_render.state_dict(),
@@ -420,17 +407,14 @@ def main() -> int:
         }
         ckpt_mgr.save(state, val_loss, global_step)
 
-        # Early stopping
         if cfg.early_stopping and early_stop.step(val_loss):
-            print(f"[EARLY STOP] No improvement for {cfg.patience} epochs. Stopping.")
+            print(f"[EARLY STOP] No improvement for {cfg.patience} epochs.")
             break
-
         if cfg.max_steps > 0 and global_step >= cfg.max_steps:
-            print(f"[MAX STEPS] Reached {cfg.max_steps}. Stopping.")
+            print(f"[MAX STEPS] Reached {cfg.max_steps}.")
             break
 
-    print("\n[DONE] Training complete.")
-    print(f"[BEST] {ckpt_mgr.save_dir / 'best.pth'}")
+    print(f"\n[DONE] Training complete. Best: {ckpt_mgr.save_dir / 'best.pth'}")
     return 0
 
 

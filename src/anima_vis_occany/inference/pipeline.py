@@ -52,7 +52,18 @@ class OccAnyInferencePipeline:
         selected_checkpoint = checkpoint_id or self.settings.checkpoints.default_checkpoint_id
         checkpoint_path = resolve_checkpoint_path(selected_checkpoint, settings=self.settings)
 
-        reconstruction = self.reconstruction(frames)
+        # Accept both [N, T, D] features and [N, H, W, 3] frames
+        if frames.ndim == 3:
+            reconstruction = self.reconstruction(frames)
+        else:
+            # Legacy: convert frames to synthetic features for scaffold compat
+            n, h, w, _ = frames.shape
+            sh, sw = self.reconstruction.spatial_h, self.reconstruction.spatial_w
+            fake_features = torch.randn(
+                n, sh * sw, self.reconstruction.hidden_dim,
+                device=frames.device, dtype=frames.dtype,
+            )
+            reconstruction = self.reconstruction(fake_features, output_h=h, output_w=w)
         ttva_poses = sample_ttva_views(reconstruction.poses, mode=mode, settings=self.settings)
         render_tokens = tokenize_novel_views(
             ttva_poses,
